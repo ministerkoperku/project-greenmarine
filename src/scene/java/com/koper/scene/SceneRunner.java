@@ -104,11 +104,30 @@ public final class SceneRunner {
         index = next;
         ticks = 0;
         var scene = scenes.get(next).getAsJsonObject();
+        if (scene.has("packs")) scene.getAsJsonArray("packs").forEach(id -> select(id.getAsString()));
         if (scene.has("commands")) scene.getAsJsonArray("commands").forEach(c -> command(client, c.getAsString()));
         var p = scene.getAsJsonArray("pos");
         command(client, "tp @a " + p.get(0) + " " + p.get(1) + " " + p.get(2) + " " + p.get(3) + " " + p.get(4));
         hud(client, !scene.has("gui") || !scene.get("gui").getAsBoolean());
         restartClock();
+    }
+
+    /** Switches the GreenMarine pack the way the settings screen does; several ids in a row apply one after another. */
+    private static void select(String id) {
+        try {
+            var runtime = Class.forName("com.koper.greenmarine.client.ShaderRuntime");
+            var settings = runtime.getMethod("settings").invoke(null);
+            var parts = settings.getClass().getRecordComponents();
+            var types = new Class<?>[parts.length];
+            var values = new Object[parts.length];
+            for (int i = 0; i < parts.length; i++) {
+                types[i] = parts[i].getType();
+                values[i] = parts[i].getName().equals("pack") ? id : parts[i].getAccessor().invoke(settings);
+            }
+            var changed = settings.getClass().getDeclaredConstructor(types).newInstance(values);
+            runtime.getMethod("apply", settings.getClass()).invoke(null, changed);
+            runtime.getMethod("tick", Minecraft.class).invoke(null, Minecraft.getInstance());
+        } catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
     }
 
     /** Animation time counts from the scene's start in both renderers, so waves and leaves are captured in the same phase. */

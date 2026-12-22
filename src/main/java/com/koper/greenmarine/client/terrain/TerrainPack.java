@@ -44,7 +44,8 @@ public final class TerrainPack {
         rebuild(client);
     }
     private static void rebuild(Minecraft client) {
-        if(client.level!=null)client.levelRenderer.invalidateCompiledGeometry(client.level,client.options,client.gameRenderer.mainCamera(),client.getBlockColors());
+        // The extractor owns which sections need building; dropping only the renderer's meshes would leave them marked clean and never rebuilt.
+        if(client.level!=null)client.levelExtractor.allChanged();
     }
     private static <T extends Comparable<T>> String value(BlockState state,Property<T> property){return property.getName(state.getValue(property));}
 }
