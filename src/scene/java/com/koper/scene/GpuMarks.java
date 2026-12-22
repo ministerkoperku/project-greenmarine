@@ -31,6 +31,11 @@ public final class GpuMarks {
         frame.labels.add(label);
         org.lwjgl.opengl.GL33C.glQueryCounter(frame.queries[frame.labels.size() - 1], org.lwjgl.opengl.GL33C.GL_TIMESTAMP);
     }
+    /** Innermost GreenMarine frame, so unnamed submissions can be told apart. */
+    public static String caller() {
+        return StackWalker.getInstance().walk(frames -> frames.filter(f -> f.getClassName().startsWith("com.koper.greenmarine")).limit(2)
+            .map(f -> f.getClassName().substring(f.getClassName().lastIndexOf('.') + 1) + "." + f.getMethodName()).collect(java.util.stream.Collectors.joining("<")));
+    }
     private static final boolean GL = net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("iris");
     static void frame(boolean measure) {
         if (!ENABLED || RenderSystem.tryGetDevice() == null) return;

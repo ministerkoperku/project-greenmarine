@@ -347,8 +347,8 @@ public final class IrisTerrainAdapter {
         if(!opaque.type().equals("sampler2D"))return null;
         boolean noHostTex = "sky".equals(target) || "clouds".equals(target);
         return switch(opaque.name()) {
-            case "tex","texture","gtexture" -> noHostTex ? "MarineOpaqueColor" : "Sampler0";
-            case "lightmap" -> noHostTex ? "MarineOpaqueColor" : "Sampler2";
+            case "tex","texture","gtexture" -> noHostTex ? "MarineWhite" : "Sampler0";
+            case "lightmap" -> noHostTex ? "MarineWhite" : "Sampler2";
             case "normals" -> "MarinePbrNormal";
             case "specular" -> "MarinePbrSpecular";
             default -> null;

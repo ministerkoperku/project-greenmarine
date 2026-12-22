@@ -14,7 +14,7 @@ class WorldMrtLayoutTest {
         int[] writes={0},publications={0};
         var colors=List.of(view(GpuFormat.RGBA32_FLOAT),view(GpuFormat.R32_UINT));
         var state=new WorldMrt(new WorldMrt.TargetAccess() {
-            public List<GpuTextureView> writes(Map<Integer,String> outputs,Set<String> sampled,com.mojang.renderpearl.api.commands.CommandEncoder encoder) {writes[0]++;assertEquals(Map.of(0,"A",1,"B"),outputs);return colors;}
+            public List<GpuTextureView> writes(Map<Integer,String> outputs,Set<String> sampled,Set<String> drawn,com.mojang.renderpearl.api.commands.CommandEncoder encoder) {writes[0]++;assertEquals(Map.of(0,"A",1,"B"),outputs);return colors;}
             public void publish(Map<Integer,String> outputs) {publications[0]++;assertEquals(Map.of(0,"A"),outputs);}
         });
         var pack=ShaderPack.parse(com.google.gson.JsonParser.parseString("""

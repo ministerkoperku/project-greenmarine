@@ -213,7 +213,19 @@ public final class PackRenderer {
                 var source=PackDepthSource.named(producer);if(source!=null)depthSources.add(source);
                 var shadow=PackShadowSource.named(producer);if(shadow!=null)shadowSources.add(shadow);
             }
-            DEPTHS.prepare(depthSources,main,encoder);
+            var definition=ShaderRuntime.active().definition();
+            boolean depthEarly=shadowPrograms.stream().anyMatch(program->readsDepth(program.inputs(),false)),worldAtOpaque=false;
+            for(var selected:schedule) {
+                var pass=selected.resolved().definition();
+                if(pass.phase().ordinal()<PackPass.Phase.DEFERRED.ordinal())depthEarly|=readsDepth(pass.inputs(),false);
+                if(pass.phase()==PackPass.Phase.DEFERRED)worldAtOpaque|=readsDepth(pass.inputs(),true);
+            }
+            for(var program:definition.programs()) {
+                boolean translucent=!program.pipelines().isEmpty() && program.pipelines().stream().allMatch(name->name.contains("translucent"));
+                if(!translucent)depthEarly|=readsDepth(program.inputs(),false);
+                worldAtOpaque|=readsDepth(program.inputs(),true);
+            }
+            DEPTHS.prepare(depthSources,depthEarly,worldAtOpaque,main,encoder);
             var shadow=ShaderRuntime.active().definition().shadow();
             SHADOWS.prepare(shadowSources,shadow,encoder);
             var uniformSources=new HashSet<String>();
@@ -238,6 +250,13 @@ public final class PackRenderer {
         } catch(RuntimeException|LinkageError error) {fail(error);}
     }
 
+    private static boolean readsDepth(Map<String,String> inputs,boolean worldOnly) {
+        for(var producer:inputs.values()) {
+            var source=PackDepthSource.named(producer);
+            if(source!=null && (!worldOnly || source==PackDepthSource.WORLD))return true;
+        }
+        return false;
+    }
     private static void afterShadow() {
         if(frame!=null) {
             var encoder=RenderSystem.getDevice().createCommandEncoder();
@@ -393,7 +412,7 @@ public final class PackRenderer {
         return view;
     }
     /** Shared scene/world feedback storage; returned views remain owned by this renderer. */
-    public static List<GpuTextureView> worldTargetWrites(Map<Integer,String> outputs,Set<String> sampled,CommandEncoder encoder) {return NAMED.worldWrites(outputs,sampled,encoder);}
+    public static List<GpuTextureView> worldTargetWrites(Map<Integer,String> outputs,Set<String> sampled,Set<String> drawn,CommandEncoder encoder) {return NAMED.worldWrites(outputs,sampled,drawn,encoder);}
     public static void worldTargetPublish(Map<Integer,String> outputs) {NAMED.publish(outputs);}
     public static GpuTextureView worldInput(String producer) {
         return inputView(frame==null?Map.of():frame.outputs,producer);

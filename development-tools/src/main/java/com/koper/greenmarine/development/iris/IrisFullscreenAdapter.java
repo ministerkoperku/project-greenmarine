@@ -12,7 +12,17 @@ public final class IrisFullscreenAdapter {
         """;
     private static final String PROJECTION="mat4(vec4(2,0,0,0),vec4(0,2,0,0),vec4(0),vec4(-1,-1,0,1))";
     private static final Pattern INPUT=Pattern.compile("(?m)(?:layout\\s*\\([^)]*\\)\\s*)?\\b(?:in|attribute)\\s+(vec[234])\\s+(\\w+)\\s*;");
+    private static final Pattern POSITION=Pattern.compile("\\bgl_Position\\b");
+    private static final Pattern WHOLE_QUAD=Pattern.compile("\\bgl_Position\\s*=\\s*\\(?\\s*"+Pattern.quote(PROJECTION)+"\\s*\\*\\s*vec4\\(gm_IrisQuadUv\\(\\),0\\.0,1\\.0\\)\\s*\\)?\\s*;");
     private IrisFullscreenAdapter() {}
+    /** True only when the quad provably reaches every pixel: the plain transform, never adjusted, and no discard. */
+    public static boolean coversTarget(IrisProgramLinker.Program program) {
+        String vertex=program.stages().get(IrisStage.VERTEX).text(),fragment=program.stages().get(IrisStage.FRAGMENT).text();
+        int wrapper=vertex.lastIndexOf("void main(){gm_IrisSourceMain();");
+        if(wrapper<0 || Pattern.compile("\\bdiscard\\b").matcher(fragment).find())return false;
+        String source=vertex.substring(0,wrapper);
+        return POSITION.matcher(source).results().count()==1 && WHOLE_QUAD.matcher(source).find();
+    }
     public static Adaptation link(Map<IrisStage,String> sources) {
         if(!sources.keySet().equals(Set.of(IrisStage.VERTEX,IrisStage.FRAGMENT)))
             throw new IllegalArgumentException("Fullscreen adaptation requires a vertex/fragment pair; intermediate stages need explicit execution support");

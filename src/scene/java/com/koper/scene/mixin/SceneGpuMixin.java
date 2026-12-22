@@ -18,7 +18,15 @@ public abstract class SceneGpuMixin {
     }
     @Inject(method = "execute", at = @At("HEAD"))
     private void scene$compute(CallbackInfo ci) {
-        if (GpuMarks.ENABLED) GpuMarks.mark("transient#" + GpuMarks.next(), this::writeTimestamp);
+        if (GpuMarks.ENABLED) GpuMarks.mark(GpuMarks.caller() + "#" + GpuMarks.next(), this::writeTimestamp);
+    }
+    @Inject(method = "copyTextureToTexture", at = @At("HEAD"))
+    private void scene$copy(CallbackInfo ci) {
+        if (GpuMarks.ENABLED) GpuMarks.mark("copy " + GpuMarks.caller() + "#" + GpuMarks.next(), this::writeTimestamp);
+    }
+    @Inject(method = "clearColorTexture", at = @At("HEAD"))
+    private void scene$clear(CallbackInfo ci) {
+        if (GpuMarks.ENABLED) GpuMarks.mark("clear " + GpuMarks.caller() + "#" + GpuMarks.next(), this::writeTimestamp);
     }
     @Inject(method = "submit", at = @At("HEAD"))
     private void scene$submit(CallbackInfo ci) {

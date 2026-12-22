@@ -26,8 +26,8 @@ public final class PbrAtlas implements AutoCloseable {
     // Iris's own default; one step off centre, which tilts mirror reflections the other way.
     private static final int IRIS_FLAT_NORMAL=0xFF7F7FFF;
     private boolean builtAuthoredOnly;
-    private GpuTexture specular,normal,presence,emptySpecular,emptyNormal,emptyPresence;
-    private GpuTextureView specularView,normalView,presenceView,emptySpecularView,emptyNormalView,emptyPresenceView;
+    private GpuTexture specular,normal,presence,emptySpecular,emptyNormal,emptyPresence,white;
+    private GpuTextureView specularView,normalView,presenceView,emptySpecularView,emptyNormalView,emptyPresenceView,whiteView;
     private GpuTexture builtFor;
     private int specularMaps,normalMaps;
     private long builtMaterialsGeneration=-1;
@@ -35,6 +35,9 @@ public final class PbrAtlas implements AutoCloseable {
     public GpuTextureView specular(CommandEncoder encoder) {refresh(encoder);return specularView!=null?specularView:emptySpecularView;}
     public GpuTextureView normal(CommandEncoder encoder) {refresh(encoder);return normalView!=null?normalView:emptyNormalView;}
     public GpuTextureView presence(CommandEncoder encoder) {refresh(encoder);return presenceView!=null?presenceView:emptyPresenceView;}
+
+    /** One opaque white texel; valid once any map was requested for the frame. */
+    public GpuTextureView white() {return whiteView;}
 
     /** Rebuilds when the block atlas texture is replaced (resource reload or resize). */
     private void refresh(CommandEncoder encoder) {
@@ -44,6 +47,7 @@ public final class PbrAtlas implements AutoCloseable {
             emptySpecular=device.createTexture("GreenMarine empty LabPBR specular",usage,GpuFormat.RGBA8_UNORM,1,1,1,1);
             emptyNormal=device.createTexture("GreenMarine empty LabPBR normal",usage,GpuFormat.RGBA8_UNORM,1,1,1,1);
             emptyPresence=device.createTexture("GreenMarine empty LabPBR presence",usage,GpuFormat.R8_UNORM,1,1,1,1);
+            white=device.createTexture("GreenMarine white",usage,GpuFormat.RGBA8_UNORM,1,1,1,1);whiteView=device.createTextureView(white);encoder.clearColorTexture(white,new Vector4f(1));
             emptyPresenceView=device.createTextureView(emptyPresence);encoder.clearColorTexture(emptyPresence,new Vector4f());
             emptySpecularView=device.createTextureView(emptySpecular);emptyNormalView=device.createTextureView(emptyNormal);
             encoder.clearColorTexture(emptySpecular,new Vector4f());builtFor=null;
@@ -150,8 +154,8 @@ public final class PbrAtlas implements AutoCloseable {
     }
     @Override public void close() {
         closeMaps();builtFor=null;
-        if(emptySpecularView!=null)emptySpecularView.close();if(emptyNormalView!=null)emptyNormalView.close();if(emptyPresenceView!=null)emptyPresenceView.close();
-        if(emptySpecular!=null)emptySpecular.close();if(emptyNormal!=null)emptyNormal.close();if(emptyPresence!=null)emptyPresence.close();
-        emptySpecularView=emptyNormalView=emptyPresenceView=null;emptySpecular=emptyNormal=emptyPresence=null;
+        if(emptySpecularView!=null)emptySpecularView.close();if(emptyNormalView!=null)emptyNormalView.close();if(emptyPresenceView!=null)emptyPresenceView.close();if(whiteView!=null)whiteView.close();
+        if(emptySpecular!=null)emptySpecular.close();if(emptyNormal!=null)emptyNormal.close();if(emptyPresence!=null)emptyPresence.close();if(white!=null)white.close();
+        emptySpecularView=emptyNormalView=emptyPresenceView=whiteView=null;emptySpecular=emptyNormal=emptyPresence=white=null;
     }
 }

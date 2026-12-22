@@ -108,7 +108,7 @@ public final class IrisExecutableExporter {
             boolean shadows=!terrainRoutes.isEmpty() && !plan.renderSettings().getOrDefault("shadow.enabled","true").equals("false");
             var shadowRoutes=new LinkedHashMap<String,List<String>>();var shadowPrograms=new JsonArray();
             if(shadows)IrisNativeTerrain.SHADOW_REQUESTS.forEach((pipeline,requested)->world.resolve(requested).ifPresent(p->shadowRoutes.computeIfAbsent(p.name(),key->new ArrayList<>()).add(pipeline)));
-            boolean seeded=false;int sequence=0;
+            boolean seeded=false;int sequence=0;var firstWrites=new HashSet<String>();
             var writtenByPhase=new EnumMap<IrisPipelinePlan.Phase,Set<String>>(IrisPipelinePlan.Phase.class);
             for(var program:world.programs()) {
                 if(!program.enabled())continue;
@@ -188,6 +188,13 @@ public final class IrisExecutableExporter {
                     }
                     var linked=IrisFullscreenAdapter.link(preprocessed).program();
                     var execution=lowered.passes().stream().filter(p->p.program().equals(program.name())&&p.kind().equals("SCENE")).findFirst().orElseThrow(()->new IllegalArgumentException("Missing native scene mapping"));
+                    // Two versions of a target only need reconciling between frames if stale pixels can survive its first write.
+                    var targets=manifest.getAsJsonObject("targets");boolean covers=IrisFullscreenAdapter.coversTarget(linked);
+                    var ownBlends=resolveBlends(plan.renderSettings(),world.folder(),program.name(),execution.outputs());
+                    execution.outputs().forEach((location,target)->{
+                        if(firstWrites.add(target) && covers && !ownBlends.containsKey(location) && targets.has(target))
+                            targets.getAsJsonObject(target).addProperty("reconcile",false);
+                    });
                     var writtenInPhase=writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>());
                     passes.add(pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,uniformResources,lowered,writtenInPhase,diagnostics));
                     writtenInPhase.addAll(execution.outputs().values());
@@ -257,10 +264,10 @@ public final class IrisExecutableExporter {
         if(!values.isEmpty()) {
             String block="IrisInputs"+index;uniformResources.add(block,values);var uniforms=new JsonObject();uniforms.addProperty("IrisUniforms",block);pass.add("uniforms",uniforms);
         }
-        var samplers=new JsonObject();
+        var samplers=new JsonObject();var unused=unusedOpaques(linked);
         var shadowHwSamplers=new HashSet<String>();
         for(var opaque:linked.opaques()) {
-            if(geometry(execution) && IrisTerrainAdapter.hostSampler(opaque)!=null)continue;
+            if(geometry(execution) && IrisTerrainAdapter.hostSampler(opaque)!=null || unused.contains(opaque.name()))continue;
             String source=COLOR_ALIASES.getOrDefault(opaque.name(),opaque.name());
             String depth=switch(opaque.name()) {case "depthtex0","gdepthtex"->"world_depth";case "depthtex1"->"opaque_depth";case "depthtex2"->"opaque_no_hand_depth";default->null;};
             String shadow=switch(opaque.name()) {
@@ -299,6 +306,7 @@ public final class IrisExecutableExporter {
         }
         for(var stage:linked.stages().entrySet()) {
             String stageText=stage.getValue().text();
+            for(var opaque:stage.getValue().opaques())if(unused.contains(opaque.name()))stageText=stageText.replace(opaque.declaration(),"");
             if(!shadowHwSamplers.isEmpty()) stageText=adaptShadowSamplers(stageText,shadowHwSamplers);
             if(stage.getKey()==IrisStage.FRAGMENT && !execution.outputs().isEmpty()) stageText=compactFragmentLocations(stageText);
             if(stageText.length()>262144)diagnostics.add("NATIVE_SOURCE_LIMIT: "+name+" "+stage.getKey()+" exceeds the runtime source limit");
@@ -307,6 +315,23 @@ public final class IrisExecutableExporter {
             write(output,"assets/iris_imported/shaders/"+asset+"."+stage.getKey().extension,stageText);
         }
         return pass;
+    }
+    /**
+     * Samplers and images that are declared but never mentioned again. Packs share declaration blocks, so most programs
+     * carry some, and binding one the program also writes would cost a full-screen copy.
+     */
+    private static Set<String> unusedOpaques(IrisProgramLinker.Program linked) {
+        var result=new HashSet<String>();
+        for(var opaque:linked.opaques()) {
+            var mention=Pattern.compile("\\b"+Pattern.quote(opaque.name())+"\\b");
+            boolean used=linked.stages().values().stream().anyMatch(stage->{
+                String text=stage.text();
+                for(var own:stage.opaques())if(own.name().equals(opaque.name()))text=text.replace(own.declaration(),"");
+                return mention.matcher(text).find();
+            });
+            if(!used)result.add(opaque.name());
+        }
+        return result;
     }
     private static boolean geometry(IrisNativeResources.Pass execution) {return execution.kind().equals("WORLD") || execution.kind().equals("SHADOW");}
     private static JsonObject seed(Output output,String tag,String phase) throws IOException {

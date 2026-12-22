@@ -245,6 +245,8 @@ public final class WorldPrograms {
         pass.setUniform("MarineEnvironment",environment);pass.setUniform("RaySurfaceFrame",surfaceRay);pass.setUniform("RayFrame",ray);pass.setUniform("VoxelFrame",voxel);
         pass.setUniform("MarineMaterialFrame",materialProfiles);pass.setUniform("MarineMaterialExtension",materialExtension);
         var linear=RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);var nearest=RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+        // Families the host draws untextured (sky, clouds) read plain white, as under Iris.
+        pass.setUniform("MarineWhite",PBR.white(),nearest);
         pass.setUniform("MarineOpaqueColor",OPAQUE.color(),linear);pass.setUniform("MarineOpaqueDepth",OPAQUE.depth(),nearest);
         pass.setUniform("RayLighting",RayWorld.lighting(),linear);pass.setUniform("RayNormalDepth",RayWorld.normals(),nearest);pass.setUniform("RayAlbedo",RayWorld.albedo(),linear);pass.setUniform("VoxelMaterials",voxelMaterials,nearest);pass.setUniform("MarineHeightField",heightField,nearest);pass.setUniform("MarinePbrSpecular",pbrSpecular,nearest);pass.setUniform("MarinePbrNormal",pbrNormal,nearest);pass.setUniform("MarinePbrPresence",pbrPresence,nearest);
         pass.setUniform("MarineSurfaceNormalDepth",!captureMode && surfaceReady?MATERIALS.normal():RayWorld.normals(),nearest);
@@ -277,9 +279,23 @@ public final class WorldPrograms {
         if(!enabled())return;long started=System.nanoTime();
         try {var encoder=RenderSystem.getDevice().createCommandEncoder();
             if(!backgroundDrawn)drawBackground(main,encoder);
-            OPAQUE.capture(main,encoder);
+            if(readsOpaqueScene())OPAQUE.capture(main,encoder);
             SURFACE.putFloat(0,1);SURFACE.position(0).limit(SURFACE_BYTES);encoder.writeToBuffer(surface.slice(),SURFACE);captures++;COPY_CPU.add((System.nanoTime()-started)/1e6);
         } catch(RuntimeException|LinkageError error) {fail(error);}
+    }
+    private static com.koper.greenmarine.api.pack.PackCatalog.LoadedPack opaqueSceneOwner;
+    private static boolean opaqueSceneRead;
+    /** Self-contained pack sources that never name the captured scene do not need the two full-screen copies. */
+    private static boolean readsOpaqueScene() {
+        var pack=ShaderRuntime.active();
+        if(pack!=opaqueSceneOwner) {
+            opaqueSceneOwner=pack;
+            opaqueSceneRead=pack.definition().programs().stream().anyMatch(program->{
+                var text=pack.sources().get(program.fragment());
+                return text==null || text.contains("MarineOpaque") || text.contains("#moj_import") || text.contains("#include");
+            });
+        }
+        return opaqueSceneRead;
     }
     private static void drawBackground(RenderTarget main,CommandEncoder encoder) {
         var pack=ShaderRuntime.active();backgroundDrawn=true;

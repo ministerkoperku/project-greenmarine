@@ -18,6 +18,8 @@ final class SceneTargets implements AutoCloseable {
     private Map<String,PackTarget> declared=Map.of();private Set<String> required=Set.of();
     private int width,height;private Object world;
     private long frameEpoch;private boolean frameBegun;
+    /** Targets whose two versions hold the same pixels; copying one over the other would change nothing. */
+    private final Set<String> identical=new HashSet<>();
 
     void ensure(Map<String,PackTarget> declarations,Set<String> names,int width,int height,Object world,CommandEncoder encoder) {
         if(!declared.equals(declarations) || !required.equals(names) || this.width!=width || this.height!=height || this.world!=world) {
@@ -36,7 +38,7 @@ final class SceneTargets implements AutoCloseable {
                             GpuTexture.USAGE_TEXTURE_BINDING|GpuTexture.USAGE_COPY_SRC|GpuTexture.USAGE_COPY_DST|GpuTexture.USAGE_RENDER_ATTACHMENT,format,w,h,1,mipLevels);
                         target.views[i]=device.createTextureView(target.textures[i]);TargetClears.clear(encoder,target.textures[i],spec);
                     }
-                    versions.define(name,target.views[0],target.views[1]);
+                    versions.define(name,target.views[0],target.views[1]);identical.add(name);
                 }
             } catch(RuntimeException|LinkageError failure) {close();throw failure;}
         }
@@ -47,23 +49,36 @@ final class SceneTargets implements AutoCloseable {
         // Allocation initialized both versions already. Later frames apply their declared frame clears.
         if(frameBegun) {
             var clears=new ArrayList<TargetClears.Clear>();
-            for(var name:required)if(declared.get(name).clearEachFrame())
-                for(var texture:owned.get(name).textures)clears.add(new TargetClears.Clear(texture,declared.get(name)));
+            for(var name:required)if(declared.get(name).clearEachFrame()) {
+                clears.add(new TargetClears.Clear(owned.get(name).textures[0],declared.get(name)));
+                if(clearsBoth(declared.get(name)))clears.add(new TargetClears.Clear(owned.get(name).textures[1],declared.get(name)));
+            }
             TargetClears.clear(encoder,clears);
         }
-        for(var name:required)if(!declared.get(name).preserve() && versions.rebase(name) && !declared.get(name).clearEachFrame())
-            copy(owned.get(name).textures[1],owned.get(name).textures[0],encoder);
+        for(var name:required) {
+            var spec=declared.get(name);
+            if(spec.clearEachFrame()) {versions.rebase(name);if(clearsBoth(spec))identical.add(name);else identical.remove(name);}
+            else if(!spec.preserve() && spec.reconcile() && versions.rebase(name)) {
+                copy(owned.get(name).textures[1],owned.get(name).textures[0],encoder);identical.add(name);
+            }
+        }
         frameEpoch=epoch;frameBegun=true;
     }
+    /** The write side needs no clear when the first full-screen write replaces every pixel of it anyway. */
+    private static boolean clearsBoth(PackTarget spec) {return spec.preserve() || spec.reconcile();}
     private static void copy(GpuTexture from,GpuTexture to,CommandEncoder encoder) {
         encoder.copyTextureToTexture(from,to,0,0,0,0,0,to.getWidth(0),to.getHeight(0));
     }
-    /** World programs draw into the current version; only a target sampled by the same batch needs a separate copy. */
-    List<GpuTextureView> worldWrites(Map<Integer,String> outputs,Set<String> sampled,CommandEncoder encoder) {
+    /**
+     * World programs draw into the current version; only a target sampled by the same batch needs a separate copy.
+     * Attachments outside drawn stay bound but no program of the batch writes them.
+     */
+    List<GpuTextureView> worldWrites(Map<Integer,String> outputs,Set<String> sampled,Set<String> drawn,CommandEncoder encoder) {
         var result=new ArrayList<GpuTextureView>();
         for(var name:outputs.values()) {
             var current=versions.read(name);
-            if(sampled.contains(name)) {var next=versions.write(name);copy(current.texture(),next.texture(),encoder);current=next;}
+            if(sampled.contains(name)) {var next=versions.write(name);if(!identical.contains(name))copy(current.texture(),next.texture(),encoder);current=next;}
+            if(drawn.contains(name))identical.remove(name);else if(sampled.contains(name))identical.add(name);
             result.add(current);
         }
         return List.copyOf(result);
@@ -77,7 +92,7 @@ final class SceneTargets implements AutoCloseable {
             if(!RenderSchedule.canCopy(previous.getWidth(0),previous.getHeight(0),previous.texture().getFormat(),next.getWidth(0),next.getHeight(0),next.texture().getFormat()))
                 throw new IllegalStateException("Mismatched feedback pair: "+name);
             if(declared.get(name).preserve())copy(previous.texture(),next.texture(),encoder);
-            result.add(next);
+            identical.remove(name);result.add(next);
         }
         return List.copyOf(result);
     }
@@ -95,5 +110,5 @@ final class SceneTargets implements AutoCloseable {
     static boolean integer(GpuFormat format) {
         return switch(format.componentType()) {case UINT_8,SINT_8,UINT_16,SINT_16,UINT_32,SINT_32->true;default->false;};
     }
-    @Override public void close() {owned.values().forEach(Owned::close);owned.clear();versions.clear();declared=Map.of();required=Set.of();world=null;width=height=0;frameBegun=false;}
+    @Override public void close() {owned.values().forEach(Owned::close);owned.clear();versions.clear();identical.clear();declared=Map.of();required=Set.of();world=null;width=height=0;frameBegun=false;}
 }

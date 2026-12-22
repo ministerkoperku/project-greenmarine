@@ -6,9 +6,13 @@ import java.util.Objects;
 /**
  * An initialized pack-owned 2D colour attachment. By default every write preserves its preceding version. Without
  * preserve, full-screen writes alternate two textures with no copy, as Iris does: a pixel the pass leaves alone keeps
- * whatever that texture last held, and the pair is reconciled between frames.
+ * whatever that texture last held, and the pair is reconciled between frames. A pack may drop that per-frame copy with
+ * reconcile=false when the first full-screen write of a frame covers the whole target: nothing can read the stale side.
  */
-public record PackTarget(PackResources.Format format,int width,int height,float scale,List<Double> clear,boolean clearEachFrame,boolean mipmaps,boolean preserve) {
+public record PackTarget(PackResources.Format format,int width,int height,float scale,List<Double> clear,boolean clearEachFrame,boolean mipmaps,boolean preserve,boolean reconcile) {
+    public PackTarget(PackResources.Format format,int width,int height,float scale,List<Double> clear,boolean clearEachFrame,boolean mipmaps,boolean preserve) {
+        this(format,width,height,scale,clear,clearEachFrame,mipmaps,preserve,true);
+    }
     public PackTarget(PackResources.Format format,int width,int height,float scale,List<Double> clear,boolean clearEachFrame,boolean mipmaps) {
         this(format,width,height,scale,clear,clearEachFrame,mipmaps,true);
     }

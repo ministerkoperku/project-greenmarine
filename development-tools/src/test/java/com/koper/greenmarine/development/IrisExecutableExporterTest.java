@@ -79,10 +79,27 @@ class IrisExecutableExporterTest {
         assertTrue(String.join("\n",report.diagnostics()).contains("blend.composite3"));
     }
     @Test void storageImagesWithoutSamplerAliasesCannotCrashUnresolvedSamplerDiagnostics() throws Exception {
-        var source=pack("composite","uniform sampler3D absent;");
+        var source=pack("composite","uniform sampler3D absent;float read(){return texture3D(absent,vec3(0.)).x;}");
         Files.writeString(source.resolve("shaders/shaders.properties"),"image.volume=none RED_INTEGER R32UI UNSIGNED_INT false false 4 4 4\n");
         var report=IrisImporter.convert(source,temp.resolve("storage-without-sampler"));
         assertFalse(report.runnable());assertTrue(String.join("\n",report.diagnostics()).contains("HOST_SAMPLER: composite: absent"));
+    }
+    @Test void declaredButUnusedSamplersAreNotBound() throws Exception {
+        var source=pack("composite","uniform sampler3D absent;uniform sampler2D colortex3;");
+        var report=IrisImporter.convert(source,temp.resolve("unused-samplers"));
+        assertTrue(report.runnable(),String.join("\n",report.diagnostics()));
+        var definition=ShaderPack.parse(JsonParser.parseString(Files.readString(report.destination().resolve("assets/iris_imported/greenmarine/packs/native.json"))).getAsJsonObject());
+        assertTrue(definition.passes().stream().noneMatch(pass->pass.inputs().containsKey("colortex3") || pass.inputs().containsKey("absent")));
+    }
+    @Test void onlyAFirstWriteThatCoversTheTargetSkipsReconciling() throws Exception {
+        for(boolean partial:new boolean[]{false,true}) {
+            var source=pack("composite","");
+            Files.writeString(source.resolve("shaders/composite.vsh"),"#version 120\nvarying float weight;void main(){gl_Position=ftransform();"+(partial?"gl_Position.xy*=.5;":"")+"weight=1.;}");
+            var report=IrisImporter.convert(source,temp.resolve("reconcile-"+partial));
+            assertTrue(report.runnable(),String.join("\n",report.diagnostics()));
+            var definition=ShaderPack.parse(JsonParser.parseString(Files.readString(report.destination().resolve("assets/iris_imported/greenmarine/packs/native.json"))).getAsJsonObject());
+            assertEquals(partial,definition.targets().get("colortex0").reconcile());
+        }
     }
     @Test void automaticallyRoutesTerrainVariantsAndPreservesNativeMaterialCapture() throws Exception {
         var source=pack("composite","");
