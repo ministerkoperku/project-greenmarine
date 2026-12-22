@@ -131,17 +131,17 @@ public final class ShadowPass implements AutoCloseable {
     }
 
     private CompiledRenderPipeline compile(PackCatalog.LoadedPack pack,PackProgram program,RenderPipeline host,Map<String,GpuTextureView> colors) {
-        var location=Identifier.fromNamespaceAndPath("greenmarine","shadow/"+Integer.toUnsignedString((pack.definition().id()+program.vertex()+colors.keySet()).hashCode()));
-        // Attachments follow the pack's declared colours; a colour nobody samples is not allocated and its write is dropped.
-        var names=List.copyOf(colors.keySet());var mapping=new TreeMap<Integer,Integer>();
-        program.outputs().forEach((output,name)->{if(names.contains(name))mapping.put(output,names.indexOf(name));});
-        var formats=new ArrayList<GpuFormat>();for(var view:colors.values())formats.add(view.texture().getFormat());
         var resources=pack.definition().resources();
-        var definition=WorldPipeline.shadow(host,program,location,resources,formats,mapping.values());
         var storage=new LinkedHashMap<String,RasterStorage.Kind>();
         storage.put(TerrainDrawBindings.VERTICES,RasterStorage.Kind.BUFFER);
         resources.buffers().keySet().forEach(name->storage.put(name,RasterStorage.Kind.BUFFER));
         resources.images().keySet().forEach(name->storage.put(name,RasterStorage.Kind.IMAGE));
+        var location=Identifier.fromNamespaceAndPath("greenmarine","shadow/"+Integer.toUnsignedString((pack.definition().id()+program.vertex()+colors.keySet()+storage).hashCode()));
+        // Attachments follow the pack's declared colours; a colour nobody samples is not allocated and its write is dropped.
+        var names=List.copyOf(colors.keySet());var mapping=new TreeMap<Integer,Integer>();
+        program.outputs().forEach((output,name)->{if(names.contains(name))mapping.put(output,names.indexOf(name));});
+        var formats=new ArrayList<GpuFormat>();for(var view:colors.values())formats.add(view.texture().getFormat());
+        var definition=WorldPipeline.shadow(host,program,location,resources,formats,mapping.values());
         RasterStorage.declare(location.toString(),storage);
         try(var source=new WorldShaders(pack,false,program,mapping,definition)) {
             var compiled=RenderSystem.getDevice().compilePipeline(definition,source,Runnable::run).join().finishCompile();

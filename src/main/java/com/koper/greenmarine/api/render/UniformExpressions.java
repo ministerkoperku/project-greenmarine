@@ -229,8 +229,9 @@ public final class UniformExpressions {
             Object b=right.eval(c);
             return switch(operator) {
                 case"+"->zip(a,b,(x,y)->x+y);case"-"->zip(a,b,(x,y)->x-y);case"*"->zip(a,b,(x,y)->x*y);
-                case"/"->zip(a,b,(x,y)->{if(y==0)throw error("Division by zero");return x/y;});
-                case"%"->zip(a,b,(x,y)->{if(y==0)throw error("Remainder by zero");return x%y;});
+                // Packs divide by frameTime, which is zero on a first or very short frame. Infinity would stay in smoothed values for good.
+                case"/"->zip(a,b,(x,y)->y==0?0:x/y);
+                case"%"->zip(a,b,(x,y)->y==0?0:x%y);
                 case"=="->equal(a,b);case"!="->!equal(a,b);case"<"->number(a)<number(b);case"<="->number(a)<=number(b);
                 case">"->number(a)>number(b);case">="->number(a)>=number(b);default->throw error("Unknown operator: "+operator);
             };
@@ -277,7 +278,7 @@ public final class UniformExpressions {
             case"clamp"->zip(zip(first,a.get(1),Math::max),a.get(2),Math::min);
             case"mix"->zip(first,zip(zip(a.get(1),first,(x,y)->x-y),a.get(2),(x,y)->x*y),(x,y)->x+y);
             case"edge","step"->zip(first,a.get(1),(edge,value)->value<edge?0:1);
-            case"fmod"->zip(first,a.get(1),(x,y)->{if(y==0)throw error("Floor modulus by zero");return x-y*Math.floor(x/y);});
+            case"fmod"->zip(first,a.get(1),(x,y)->y==0?0:x-y*Math.floor(x/y));
             case"between"->number(first)>=number(a.get(1))&&number(first)<=number(a.get(2));
             case"equals"->Math.abs(number(first)-number(a.get(1)))<=number(a.get(2));
             case"in"->{boolean found=false;for(int i=1;i<a.size();i++)if(equal(first,a.get(i))){found=true;break;}yield found;}

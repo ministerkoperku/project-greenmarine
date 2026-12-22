@@ -84,6 +84,19 @@ class IrisExecutableExporterTest {
         var report=IrisImporter.convert(source,temp.resolve("storage-without-sampler"));
         assertFalse(report.runnable());assertTrue(String.join("\n",report.diagnostics()).contains("HOST_SAMPLER: composite: absent"));
     }
+    @Test void imagesSwitchedOffByAnOptionReadAsEmptyWhileUndeclaredOnesStillBlock() throws Exception {
+        var source=pack("composite","");
+        Files.writeString(source.resolve("shaders/shaders.properties"),"#ifdef VOXELS\nimage.volume=volumeSampler RED_INTEGER R16UI UNSIGNED_SHORT true false 64 64 64\n#endif\n");
+        String program="#version 430 compatibility\nlayout(r16ui) uniform readonly uimage3D %s;\nconst vec4 colortex0ClearColor=vec4(0.);\nvoid main(){gl_FragColor=vec4(imageLoad(%<s,ivec3(0)).r);}";
+        Files.writeString(source.resolve("shaders/composite.fsh"),program.formatted("volume"));
+        var report=IrisImporter.convert(source,temp.resolve("switched-off"));
+        assertTrue(report.runnable(),String.join("\n",report.diagnostics()));
+        var image=JsonParser.parseString(Files.readString(report.destination().resolve("assets/iris_imported/greenmarine/packs/native.json"))).getAsJsonObject()
+            .getAsJsonObject("resources").getAsJsonObject("images").getAsJsonObject("volume");
+        assertEquals("R16UI",image.get("format").getAsString());assertEquals("[1,1,1]",image.get("size").toString());
+        Files.writeString(source.resolve("shaders/composite.fsh"),program.formatted("unknown"));
+        assertFalse(IrisImporter.convert(source,temp.resolve("undeclared")).runnable());
+    }
     @Test void declaredButUnusedSamplersAreNotBound() throws Exception {
         var source=pack("composite","uniform sampler3D absent;uniform sampler2D colortex3;");
         var report=IrisImporter.convert(source,temp.resolve("unused-samplers"));

@@ -130,7 +130,7 @@ public final class IrisExecutableExporter {
                         for(String pipeline:shadowRoutes.get(program.name())) {
                             // The shadow map keeps OpenGL's forward depth, which is what pack shaders compare against.
                             var linked=IrisTerrainAdapter.adapt(original,profile,IrisTerrainAdapter.ClipDepth.ZERO_TO_ONE,IrisNativeTerrain.draw(plan,program.name(),pipeline,true)).program();
-                            var emitted=pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,uniformResources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics);
+                            var emitted=pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,resources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics);
                             for(String key:List.of("name","phase","stage","vertices"))emitted.remove(key);
                             emitted.addProperty("target","shadow");var selectors=new JsonArray();selectors.add(pipeline);emitted.add("pipelines",selectors);shadowPrograms.add(emitted);
                         }
@@ -152,7 +152,7 @@ public final class IrisExecutableExporter {
                         if(terrainRoutes.containsKey(program.name())) {
                             for(String pipeline:terrainRoutes.get(program.name())) {
                                 var linked=IrisTerrainAdapter.adapt(original,profile,IrisTerrainAdapter.ClipDepth.ZERO_TO_ONE_REVERSED,IrisNativeTerrain.draw(plan,program.name(),pipeline,false)).program();
-                                var emitted=pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,uniformResources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics);
+                                var emitted=pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,resources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics);
                                 for(String key:List.of("name","phase","stage","vertices"))emitted.remove(key);
                                 emitted.addProperty("target","terrain");var selectors=new JsonArray();selectors.add(pipeline);emitted.add("pipelines",selectors);programs.add(emitted);
                             }
@@ -160,7 +160,7 @@ public final class IrisExecutableExporter {
                             // Non-terrain world family (block, entity, sky, clouds, weather, particles) uses DynamicTransforms + Projection.
                             String familyTarget=familyRoutes.get(program.name());
                             var linked=IrisTerrainAdapter.adaptNonTerrain(original,familyTarget,profile,IrisTerrainAdapter.ClipDepth.ZERO_TO_ONE_REVERSED,FAMILY_STAGES.containsKey(familyTarget)?Map.of("renderStage",FAMILY_STAGES.get(familyTarget)):Map.of()).program();
-                            var emitted=pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,uniformResources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics);
+                            var emitted=pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,resources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics);
                             for(String key:List.of("name","phase","stage","vertices"))emitted.remove(key);
                             emitted.addProperty("target",familyTarget);programs.add(emitted);
                         }
@@ -177,7 +177,7 @@ public final class IrisExecutableExporter {
                     if(execution.isEmpty() || execution.get().groups()==null){diagnostics.add("COMPUTE_DISPATCH: "+compute.path());continue;}
                     try {
                         var linked=IrisProgramLinker.link(Map.of(IrisStage.COMPUTE,compute.preprocessedText()));
-                        passes.add(pass(plan,world.folder(),output,tag,sequence++,program.name()+"_compute",program.phase(),linked,execution.get(),configuration,uniformResources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics));
+                        passes.add(pass(plan,world.folder(),output,tag,sequence++,program.name()+"_compute",program.phase(),linked,execution.get(),configuration,resources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics));
                     }catch(IllegalArgumentException unsupported){diagnostics.add(compute.path()+": "+unsupported.getMessage());}
                 }
                 if(!program.stages().isEmpty())try {
@@ -196,7 +196,7 @@ public final class IrisExecutableExporter {
                             targets.getAsJsonObject(target).addProperty("reconcile",false);
                     });
                     var writtenInPhase=writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>());
-                    passes.add(pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,uniformResources,lowered,writtenInPhase,diagnostics));
+                    passes.add(pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,resources,lowered,writtenInPhase,diagnostics));
                     writtenInPhase.addAll(execution.outputs().values());
                 }catch(IllegalArgumentException unsupported){diagnostics.add(program.name()+": "+unsupported.getMessage());}
             }
@@ -221,7 +221,8 @@ public final class IrisExecutableExporter {
         }
         return new Result(installed,all);
     }
-    private static JsonObject pass(IrisPipelinePlan plan,String worldFolder,Output output,String tag,int index,String name,IrisPipelinePlan.Phase phase,IrisProgramLinker.Program linked,IrisNativeResources.Pass execution,JsonObject configuration,JsonObject uniformResources,IrisNativeResources.World resources,Set<String> writtenInPhase,List<String> diagnostics) throws IOException {
+    private static JsonObject pass(IrisPipelinePlan plan,String worldFolder,Output output,String tag,int index,String name,IrisPipelinePlan.Phase phase,IrisProgramLinker.Program linked,IrisNativeResources.Pass execution,JsonObject configuration,JsonObject manifestResources,IrisNativeResources.World resources,Set<String> writtenInPhase,List<String> diagnostics) throws IOException {
+        var uniformResources=manifestResources.getAsJsonObject("uniforms");var images=manifestResources.getAsJsonObject("images");
         boolean compute=linked.stages().containsKey(IrisStage.COMPUTE);String asset="native/"+tag+"/p"+index;
         var pass=new JsonObject();pass.addProperty("name","imported_"+index);pass.addProperty("phase",phase.name().toLowerCase(Locale.ROOT));
         pass.addProperty("stage",compute?"compute":"scene");pass.addProperty(compute?"compute":"fragment","iris_imported:"+asset);
@@ -287,9 +288,12 @@ public final class IrisExecutableExporter {
             else if(opaque.type().matches("[iu]?sampler2D") && resources.targets().has(source))samplers.addProperty(opaque.name(),source);
             else if(opaque.type().matches("[iu]?sampler[123]D")) {
                 var image=resources.imageBindings().stream().filter(i->opaque.name().equals(i.sampler())).findFirst();
-                if(image.isPresent())samplers.addProperty(opaque.name(),image.get().image());else diagnostics.add("HOST_SAMPLER: "+name+": "+opaque.name());
+                String empty=image.isPresent()?null:switchedOff(plan,images,opaque);
+                if(image.isPresent())samplers.addProperty(opaque.name(),image.get().image());
+                else if(empty!=null)samplers.addProperty(opaque.name(),empty);
+                else diagnostics.add("HOST_SAMPLER: "+name+": "+opaque.name());
             } else if(opaque.type().matches("[iu]?image[123]D")) {
-                if(!resources.resources().getAsJsonObject("images").has(opaque.name()))diagnostics.add("STORAGE_IMAGE: "+name+": "+opaque.name());
+                if(!images.has(opaque.name()) && switchedOff(plan,images,opaque)==null)diagnostics.add("STORAGE_IMAGE: "+name+": "+opaque.name());
             } else diagnostics.add("OPAQUE_RESOURCE: "+name+": "+opaque.name()+" "+opaque.type());
         }
         pass.add("inputs",samplers);
@@ -315,6 +319,26 @@ public final class IrisExecutableExporter {
             write(output,"assets/iris_imported/shaders/"+asset+"."+stage.getKey().extension,stageText);
         }
         return pass;
+    }
+    private static final Pattern DECLARED_IMAGE=Pattern.compile("(?m)^\\s*image\\.(\\w+)\\s*=\\s*(\\S+)\\s+\\S+\\s+(\\S+)");
+    /**
+     * Options can remove an image from shaders.properties while programs still mention it. Iris leaves such a uniform unbound, so
+     * it reads as zero and drops writes; one cleared texel does the same here. Images the pack never declares stay an error.
+     */
+    private static String switchedOff(IrisPipelinePlan plan,JsonObject images,IrisTranslator.Opaque opaque) {
+        boolean storage=opaque.type().contains("image");
+        var declared=DECLARED_IMAGE.matcher(plan.rawProperties());
+        while(declared.find()) {
+            if(!declared.group(storage?1:2).equals(opaque.name()))continue;
+            String image=declared.group(1);
+            if(images.has(image))return image;
+            var layout=Pattern.compile("layout\\s*\\(([^)]*)\\)").matcher(opaque.declaration());String format=declared.group(3);
+            if(storage && layout.find())for(String part:layout.group(1).split(","))if(part.strip().matches("(rgba|rgb|rg|r)[0-9]\\w*"))format=part.strip();
+            var empty=new JsonObject();empty.addProperty("format",format.toUpperCase(Locale.ROOT));empty.addProperty("clearEachFrame",true);
+            var size=new JsonArray();for(int i=opaque.type().charAt(opaque.type().length()-2)-'0';i>0;i--)size.add(1);
+            empty.add("size",size);images.add(image,empty);return image;
+        }
+        return null;
     }
     /**
      * Samplers and images that are declared but never mentioned again. Packs share declaration blocks, so most programs

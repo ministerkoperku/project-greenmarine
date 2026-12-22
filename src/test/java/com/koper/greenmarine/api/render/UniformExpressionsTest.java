@@ -62,10 +62,15 @@ class UniformExpressionsTest {
         assertEquals(a,b,1e-6f);
         assertEquals(b,(Float)p.evaluate(Map.of("target",0f),two,0).uniforms().get("fade"),1e-6f);
     }
+    @Test void dividingByAZeroFrameTimeDoesNotFailThePack() {
+        var p=compile("uniform.float.speed","distance / frameTime","uniform.float.rest","distance % frameTime","uniform.float.floored","fmod(distance, frameTime)");
+        var result=p.evaluate(Map.of("distance",3f,"frameTime",0f),new UniformExpressions.State(),0).uniforms();
+        for(String name:result.keySet())assertEquals(0f,result.get(name));
+    }
     @Test void failedEvaluationDoesNotAdvanceAnySmoothingState() {
         var p=compile("variable.float.fade","smooth(target,1.0,1.0)","uniform.float.result","fade / denominator");
         var state=new UniformExpressions.State();p.evaluate(Map.of("target",0f,"denominator",1f),state,0);
-        assertThrows(UniformExpressions.ExpressionException.class,()->p.evaluate(Map.of("target",1f,"denominator",0f),state,0.1));
+        assertThrows(UniformExpressions.ExpressionException.class,()->p.evaluate(Map.of("target",1f,"denominator",Float.NaN),state,0.1));
         assertEquals(0.5f,(Float)p.evaluate(Map.of("target",1f,"denominator",1f),state,0.1).uniforms().get("result"),1e-6f);
     }
     @Test void hostSuppliersAreReadOnceForAnEvaluationAndBadValuesAreRejected() {

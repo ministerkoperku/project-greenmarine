@@ -14,6 +14,7 @@ import java.util.concurrent.CompletableFuture;
 public final class IrisPackSettings {
     public record Project(Path folder, IrisOptions options, Map<String, String> applied) {}
     private static final String CHOICES = "conversion/options.txt";
+    private static final org.slf4j.Logger LOGGER = org.slf4j.LoggerFactory.getLogger("greenmarine-development");
     private static volatile Path converting;
     private static volatile String status = "";
     private static long started;
@@ -57,7 +58,11 @@ public final class IrisPackSettings {
             try {
                 String previous = id(project.folder());
                 var report = IrisImporter.convert(project.folder().resolve("iris-source"), output, choices);
-                if (id(output) == null) throw new IOException("these options do not convert: " + report.diagnostics().getLast());
+                if (id(output) == null) {
+                    var blockers = String.join("\n", report.diagnostics()).lines().filter(line -> line.startsWith("- world")).toList();
+                    blockers.forEach(line -> LOGGER.warn("Pack options {} do not convert: {}", choices, line));
+                    throw new IOException(blockers.isEmpty() ? "these options do not convert" : blockers.getFirst().substring(2));
+                }
                 // Projects are editable, so the replaced one is kept until the next change instead of being deleted.
                 Path backup = workspace().resolve("previous-" + name);
                 IrisImporter.deleteTree(backup); Files.move(project.folder(), backup);

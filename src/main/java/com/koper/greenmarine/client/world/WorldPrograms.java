@@ -194,20 +194,21 @@ public final class WorldPrograms {
         }
         try {
             return variants.computeIfAbsent(variantKey,key->{
-                var location=Identifier.fromNamespaceAndPath("greenmarine",(captureMode?"surface/":"world/")+Integer.toUnsignedString(key.hashCode()));
                 var compatibleHost=sodium?SodiumCompatibility.prepare(host):host;
                 boolean terrainAttributes=ShaderRuntime.active().definition().terrain().enabled() && program!=null && program.target()==PackProgram.Target.TERRAIN;
                 boolean vulkan=ComputeBackend.vulkan(RenderSystem.getDevice())!=null;
                 var packResources=vulkan?ShaderRuntime.active().definition().resources():null;
-                var definition=program==null?compatibleHost:captureMode?WorldPipeline.capture(compatibleHost,program,location):WorldPipeline.decorate(compatibleHost,program,location,terrainAttributes,packResources);
-                var mapping=MRT.pass() && !captureMode?MRT.mapping(program,compatibleHost.getColorTargetStates().size()):Map.<Integer,Integer>of();
-                if(MRT.pass() && !captureMode)definition=WorldPipeline.attachments(definition,location,MRT.formats(),mapping,program==null?Map.of():program.blends());
                 var storage=new LinkedHashMap<String,RasterStorage.Kind>();
                 if(terrainAttributes) {storage.put("MarineTerrainVertices",RasterStorage.Kind.BUFFER);if(!WorldPipeline.indirect(compatibleHost))storage.put("MarineTerrainDraws",RasterStorage.Kind.BUFFER);}
                 if(vulkan && program!=null && !captureMode) {
                     for(var name:packResources.buffers().keySet()) storage.put(name,RasterStorage.Kind.BUFFER);
                     for(var name:packResources.images().keySet()) storage.put(name,RasterStorage.Kind.IMAGE);
                 }
+                // Changed pack options can alter the storage set of an otherwise identical program, and a location keeps its declaration for good.
+                var location=Identifier.fromNamespaceAndPath("greenmarine",(captureMode?"surface/":"world/")+Integer.toUnsignedString(key.hashCode())+(storage.isEmpty()?"":"/storage/"+Integer.toUnsignedString(storage.toString().hashCode())));
+                var definition=program==null?compatibleHost:captureMode?WorldPipeline.capture(compatibleHost,program,location):WorldPipeline.decorate(compatibleHost,program,location,terrainAttributes,packResources);
+                var mapping=MRT.pass() && !captureMode?MRT.mapping(program,compatibleHost.getColorTargetStates().size()):Map.<Integer,Integer>of();
+                if(MRT.pass() && !captureMode)definition=WorldPipeline.attachments(definition,location,MRT.formats(),mapping,program==null?Map.of():program.blends());
                 if(!storage.isEmpty())RasterStorage.declare(location.toString(),storage);
                 try(var source=new WorldShaders(ShaderRuntime.active(),sodium,program,mapping,definition)) {
                     if(source.graphicsProgram()!=null)GraphicsStageFeatures.require(ComputeBackend.vulkan(RenderSystem.getDevice()),source.graphicsProgram());

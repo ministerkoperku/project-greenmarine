@@ -38,12 +38,12 @@ public final class PackCompute {
             case RGBA8 -> GpuFormat.RGBA8_UNORM; case RGBA16 -> GpuFormat.RGBA16_UNORM; case RGBA16F -> GpuFormat.RGBA16_FLOAT; case RGBA32F -> GpuFormat.RGBA32_FLOAT;
             case R8 -> GpuFormat.R8_UNORM; case RG8 -> GpuFormat.RG8_UNORM; case R16 -> GpuFormat.R16_UNORM; case RG16 -> GpuFormat.RG16_UNORM;
             case R32F -> GpuFormat.R32_FLOAT; case RG32F -> GpuFormat.RG32_FLOAT; case R16F -> GpuFormat.R16_FLOAT; case RG16F -> GpuFormat.RG16_FLOAT;
-            case R32UI -> GpuFormat.R32_UINT; case RG32UI -> GpuFormat.RG32_UINT; case RGBA32UI -> GpuFormat.RGBA32_UINT;
+            case R8UI -> GpuFormat.R8_UINT; case R16UI -> GpuFormat.R16_UINT; case R32UI -> GpuFormat.R32_UINT; case RG32UI -> GpuFormat.RG32_UINT; case RGBA32UI -> GpuFormat.RGBA32_UINT;
             case R11G11B10F -> GpuFormat.RG11B10_FLOAT; case RGB10_A2 -> GpuFormat.RGB10A2_UNORM;
         };
     }
     private static boolean integer(PackResources.Format format) {
-        return format == PackResources.Format.R32UI || format == PackResources.Format.RG32UI || format == PackResources.Format.RGBA32UI;
+        return format == PackResources.Format.R8UI || format == PackResources.Format.R16UI || format == PackResources.Format.R32UI || format == PackResources.Format.RG32UI || format == PackResources.Format.RGBA32UI;
     }
 
     /** Allocates/clears declared resources; scaled images follow the scene size. */

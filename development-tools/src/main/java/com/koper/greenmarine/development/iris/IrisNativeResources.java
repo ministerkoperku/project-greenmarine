@@ -43,8 +43,8 @@ public final class IrisNativeResources {
         public Result {worlds=List.copyOf(worlds);diagnostics=List.copyOf(diagnostics);}
         public boolean complete(){return diagnostics.isEmpty()&&worlds.stream().allMatch(World::complete);}
     }
-    private static final Set<String> FORMATS=Set.of("RGBA8","RGBA16","RGBA16F","RGBA32F","R8","RG8","R16","RG16","R32F","RG32F","R16F","RG16F","R32UI","RG32UI","RGBA32UI","R11G11B10F","RGB10_A2");
-    private static final Set<String> UINT=Set.of("R32UI","RG32UI","RGBA32UI");
+    private static final Set<String> FORMATS=Set.of("RGBA8","RGBA16","RGBA16F","RGBA32F","R8","RG8","R16","RG16","R32F","RG32F","R16F","RG16F","R8UI","R16UI","R32UI","RG32UI","RGBA32UI","R11G11B10F","RGB10_A2");
+    private static final Set<String> UINT=Set.of("R8UI","R16UI","R32UI","RG32UI","RGBA32UI");
     private static final Map<String,String> ALIASES=Map.of("gcolor","colortex0","gdepth","colortex1","gnormal","colortex2","composite","colortex3","gaux1","colortex4","gaux2","colortex5","gaux3","colortex6","gaux4","colortex7");
     private static final Pattern DIRECTIVE=Pattern.compile("(colortex[0-9]+|gcolor|gdepth|gnormal|composite|gaux[1-4])(Format|Clear|ClearColor)");
     private static final Pattern REFERENCE=Pattern.compile("\\b(colortex[0-9]+|colorimg[0-9]+|gcolor|gdepth|gnormal|gaux[1-4])\\b");

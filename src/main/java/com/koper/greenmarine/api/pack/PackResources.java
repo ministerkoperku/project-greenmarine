@@ -15,10 +15,10 @@ public record PackResources(Map<String, Image> images, Map<String, Buffer> buffe
     public PackResources(Map<String,Image> images,Map<String,Buffer> buffers,Map<String,PackUniformBlock> uniforms) { this(images,buffers,uniforms,Map.of()); }
     public static final PackResources NONE = new PackResources(Map.of(), Map.of(), Map.of(), Map.of());
     public enum Format {
-        RGBA8, RGBA16, RGBA16F, RGBA32F, R8, RG8, R16, RG16, R32F, RG32F, R16F, RG16F, R32UI, RG32UI, RGBA32UI, R11G11B10F, RGB10_A2;
+        RGBA8, RGBA16, RGBA16F, RGBA32F, R8, RG8, R16, RG16, R32F, RG32F, R16F, RG16F, R8UI, R16UI, R32UI, RG32UI, RGBA32UI, R11G11B10F, RGB10_A2;
         public String glsl() { return switch (this) { case RGBA8 -> "rgba8"; case RGBA16 -> "rgba16"; case RGBA16F -> "rgba16f"; case RGBA32F -> "rgba32f";
             case R8 -> "r8"; case RG8 -> "rg8"; case R16 -> "r16"; case RG16 -> "rg16";
-            case R32F -> "r32f"; case RG32F -> "rg32f"; case R16F -> "r16f"; case RG16F -> "rg16f"; case R32UI -> "r32ui";
+            case R32F -> "r32f"; case RG32F -> "rg32f"; case R16F -> "r16f"; case RG16F -> "rg16f"; case R8UI -> "r8ui"; case R16UI -> "r16ui"; case R32UI -> "r32ui";
             case RG32UI -> "rg32ui"; case RGBA32UI -> "rgba32ui"; case R11G11B10F -> "r11f_g11f_b10f"; case RGB10_A2 -> "rgb10_a2"; }; }
     }
     /** Either fixed {@code width x height} or {@code scale} of the scene (0.25..1). */

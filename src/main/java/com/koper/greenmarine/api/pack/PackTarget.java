@@ -32,7 +32,7 @@ public record PackTarget(PackResources.Format format,int width,int height,float 
             throw new IllegalArgumentException("Invalid "+(integer?"uint32":"floating-point")+" target clear component: "+component);
     }
     public static boolean integer(PackResources.Format format) {
-        return format==PackResources.Format.R32UI || format==PackResources.Format.RG32UI || format==PackResources.Format.RGBA32UI;
+        return format==PackResources.Format.R8UI || format==PackResources.Format.R16UI || format==PackResources.Format.R32UI || format==PackResources.Format.RG32UI || format==PackResources.Format.RGBA32UI;
     }
     public int width(int sceneWidth) {return scaled(width,sceneWidth);}
     public int height(int sceneHeight) {return scaled(height,sceneHeight);}
