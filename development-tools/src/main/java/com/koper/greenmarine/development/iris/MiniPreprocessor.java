@@ -79,7 +79,10 @@ public final class MiniPreprocessor {
     private static final java.util.regex.Pattern NAME = java.util.regex.Pattern.compile("(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*");
     private String expand(String line, Set<String> active) {
         return NAME.matcher(line).replaceAll(match -> {
-            String name = match.group(), value = functions.contains(name) ? null : macros.get(name);
+            String name = match.group();
+            // true/false are macros only for #if arithmetic; in ID maps they are block state values.
+            boolean literal = name.equals("true") || name.equals("false") || functions.contains(name);
+            String value = literal ? null : macros.get(name);
             if (value == null || !active.add(name)) return java.util.regex.Matcher.quoteReplacement(name);
             String expanded = expand(value, active);
             active.remove(name);

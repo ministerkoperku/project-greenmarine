@@ -46,7 +46,7 @@ public final class PbrAtlas implements AutoCloseable {
             emptyPresence=device.createTexture("GreenMarine empty LabPBR presence",usage,GpuFormat.R8_UNORM,1,1,1,1);
             emptyPresenceView=device.createTextureView(emptyPresence);encoder.clearColorTexture(emptyPresence,new Vector4f());
             emptySpecularView=device.createTextureView(emptySpecular);emptyNormalView=device.createTextureView(emptyNormal);
-            encoder.clearColorTexture(emptySpecular,new Vector4f());encoder.clearColorTexture(emptyNormal,new Vector4f(.5f,.5f,1,1));
+            encoder.clearColorTexture(emptySpecular,new Vector4f());builtFor=null;
         }
         var client=Minecraft.getInstance();
         TextureAtlas atlas=client.getAtlasManager().getAtlasOrThrow(net.minecraft.data.AtlasIds.BLOCKS);
@@ -57,6 +57,8 @@ public final class PbrAtlas implements AutoCloseable {
         long materialGeneration=com.koper.greenmarine.api.material.MaterialAddons.generation();
         if(atlasTexture==builtFor && materialGeneration==builtMaterialsGeneration && authoredOnly==builtAuthoredOnly)return;
         closeMaps();
+        float flat=(authoredOnly?127:128)/255f;
+        encoder.clearColorTexture(emptyNormal,new Vector4f(flat,flat,1,1));
         int width=atlasTexture.getWidth(0),height=atlasTexture.getHeight(0);
         var resources=client.getResourceManager();
         try(var specularImage=new NativeImage(width,height,false);var normalImage=new NativeImage(width,height,false)) {
