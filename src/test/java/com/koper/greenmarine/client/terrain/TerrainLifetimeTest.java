@@ -19,6 +19,8 @@ class TerrainLifetimeTest {
         var layer=new TerrainSidecarData.Layer(source,host);source[3]=0;host[2]=0;
         assertEquals(7,layer.records().get(3));assertEquals(9,layer.hostVertices().get(2));
         assertTrue(layer.records().isReadOnly());assertEquals(1,layer.vertexCount());
+        layer.close();layer.close();
+        assertNull(layer.rawRecords());assertThrows(IllegalStateException.class,layer::records);assertEquals(1,layer.vertexCount());
         assertEquals(7003,TerrainSidecars.vertexIndex(4003,4000,7000));
         assertEquals(9003,TerrainSidecars.vertexIndex(8003,8000,9000));
     }

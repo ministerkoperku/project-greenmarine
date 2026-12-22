@@ -27,10 +27,25 @@ public final class SceneRunner {
     public static void frame() {
         long now = System.nanoTime();
         if (measuring && last != 0 && count < TIMES.length) TIMES[count++] = now - last;
+        long wall = last == 0 ? 0 : now - last;
         last = now;
         long busy = CPU.getCurrentThreadCpuTime();
+        if (measuring && wall > HITCH) hitch(wall, cpuLast == 0 ? 0 : busy - cpuLast);
         if (measuring) { if (cpuLast != 0) cpuTotal += busy - cpuLast; cpuLast = busy; }
         GpuMarks.frame(measuring);
+    }
+
+    private static final long HITCH = Long.getLong("scene.hitchMicros", 6000) * 1000;
+    private static final java.util.List<java.lang.management.GarbageCollectorMXBean> COLLECTORS = java.lang.management.ManagementFactory.getGarbageCollectorMXBeans();
+    private static long collected;
+
+    /** Low render-thread CPU with collections means a GC pause; low CPU without them means waiting on the GPU or a lock. */
+    private static void hitch(long wall, long busy) {
+        long total = 0;
+        for (var collector : COLLECTORS) total += collector.getCollectionCount();
+        System.out.printf(java.util.Locale.ROOT, "HITCH %s frame %d at %s: %.1f ms, cpu %.1f ms, collections since last hitch %d%n",
+            scenes.get(index).getAsJsonObject().get("name").getAsString(), count, java.time.LocalTime.now(), wall / 1e6, busy / 1e6, total - collected);
+        collected = total;
     }
 
     public static void tick(Minecraft client) {

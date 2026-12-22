@@ -239,6 +239,12 @@ public final class PackCompute {
         var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
         IMAGES.forEach((name, image) -> pass.setUniform(name, image.view(), sampler));
     }
+    static void bindRaster(PassUniforms pass) {
+        if (declared == null) return;
+        BUFFER_SLICES.forEach(pass::setUniform);
+        var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
+        IMAGES.forEach((name, image) -> pass.setUniform(name, image.view(), sampler));
+    }
     public static long dispatches() { return dispatches; }
 
     private static void closeResources() {

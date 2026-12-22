@@ -25,7 +25,7 @@ public final class TerrainSidecars {
         var data=data(mesh);if(data==null||!data.current())return null;
         var record=data.layers().get(layer);if(record==null||record.vertexCount()==0)return null;
         if(record.gpu()==null){
-            var bytes=record.records();var direct=java.nio.ByteBuffer.allocateDirect(bytes.remaining());direct.put(bytes).flip();
+            var bytes=record.rawRecords();if(bytes==null)return null;var direct=bytes.duplicate();
             record.gpu(HostStorage.create(()->device.createBuffer(()->"GreenMarine terrain attributes",GpuBuffer.USAGE_COPY_SRC,direct)));
             synchronized(UPLOADED){UPLOADED.add(data);}
         }

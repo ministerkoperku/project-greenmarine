@@ -10,6 +10,12 @@ public final class TerrainVertex {
     }
     /** Intrinsic block emission is independent of the material/render-type identity. */
     public static ByteBuffer encodeQuad(float[][] v,int blockX,int blockY,int blockZ,int blockId,int renderType,int[] tintAo,int emission) {
+        var data=ByteBuffer.allocate(4*BYTES).order(ByteOrder.nativeOrder());
+        encodeQuad(data,v,blockX,blockY,blockZ,blockId,renderType,tintAo,emission);
+        return data.flip();
+    }
+    /** Appends the four records at the position of a native-order buffer. */
+    static void encodeQuad(ByteBuffer data,float[][] v,int blockX,int blockY,int blockZ,int blockId,int renderType,int[] tintAo,int emission) {
         emission=Math.clamp(emission,0,15);
         if(v.length!=4||tintAo.length!=4)throw new IllegalArgumentException("Four vertices required");
         float ax=v[2][0]-v[0][0],ay=v[2][1]-v[0][1],az=v[2][2]-v[0][2];
@@ -25,13 +31,11 @@ public final class TerrainVertex {
         int normal=pack(n[0],n[1],n[2],0),tangent=pack(t[0],t[1],t[2],handed);
         if(normal==0&&t[0]==0&&t[1]==0&&t[2]==0)tangent=0;
         float u=0,w=0;for(var p:v){u+=p[3]*.25f;w+=p[4]*.25f;}
-        var data=ByteBuffer.allocate(4*BYTES).order(ByteOrder.nativeOrder());
         for(int i=0;i<4;i++) {
             int mid=((byte)(64*(blockX+.5f-v[i][0]))&255)|((byte)(64*(blockY+.5f-v[i][1]))&255)<<8
                 |((byte)(64*(blockZ+.5f-v[i][2]))&255)<<16|(renderType&255)<<24;
             data.putInt(normal).putInt(tangent).putInt(blockId).putInt(mid).putFloat(u).putFloat(w).putInt(tintAo[i]).putInt(emission);
         }
-        return data.flip();
     }
     private static float[] unit(float x,float y,float z) {
         double len=Math.sqrt(x*x+y*y+z*z);if(!(len>1e-20)||!Double.isFinite(len))return new float[3];

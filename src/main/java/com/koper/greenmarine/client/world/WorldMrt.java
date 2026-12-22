@@ -67,7 +67,13 @@ final class WorldMrt {
     boolean active() {return !outputs.isEmpty();}
     boolean pass() {return pass;}
     List<GpuFormat> formats() {return formats;}
-    String signature() {return hostSlots+":"+formats;}
+    private int signedSlots=-1;
+    private List<GpuFormat> signedFormats;
+    private String signature="";
+    String signature() {
+        if(signedSlots!=hostSlots || !formats.equals(signedFormats)) {signature=hostSlots+":"+formats;signedSlots=hostSlots;signedFormats=formats;}
+        return signature;
+    }
     Map<Integer,Integer> mapping(PackProgram program,int ordinaryOutputs) {
         var result=new LinkedHashMap<Integer,Integer>();
         if(program==null || program.outputs().isEmpty()) {

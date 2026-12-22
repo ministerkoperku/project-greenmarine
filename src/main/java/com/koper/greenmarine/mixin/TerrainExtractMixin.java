@@ -7,10 +7,12 @@ import net.minecraft.client.renderer.*;
 import net.minecraft.client.renderer.chunk.*;
 import org.spongepowered.asm.mixin.*;
 import org.spongepowered.asm.mixin.injection.*;
+import org.spongepowered.asm.mixin.injection.callback.CallbackInfoReturnable;
 
 /** The host builds one record per section, layer and frame; an unchanged section keeps its previous one. */
 @Mixin(LevelRenderer.class)
 public abstract class TerrainExtractMixin {
+    @Shadow @Final private it.unimi.dsi.fastutil.objects.ObjectArrayList<SectionRenderDispatcher.RenderSection> visibleSections;
     // Filled on first use: this class can be initialised while ChunkSectionLayer still is.
     @Unique private static ChunkSectionLayer[] greenmarine$layerList;
 
@@ -18,6 +20,25 @@ public abstract class TerrainExtractMixin {
     private ChunkSectionLayer[] greenmarine$layers() {
         if (greenmarine$layerList == null) greenmarine$layerList = ChunkSectionLayer.values();
         return greenmarine$layerList;
+    }
+
+    // Draw lists are read only while this frame's draws are prepared; the next extraction reuses their storage.
+    @Unique private final java.util.ArrayList<java.util.ArrayList<DynamicGpuData.IndexedDraw>> greenmarine$lists = new java.util.ArrayList<>();
+    @Unique private int greenmarine$taken;
+
+    @Inject(method="extractSectionDrawGroups",at=@At("HEAD"))
+    private void greenmarine$begin(boolean sorted, java.util.List<DynamicGpuData.ChunkSectionInfo> infos, java.util.Map<?, ?> groups, CallbackInfoReturnable<Integer> ci) {
+        // Groups beyond the last frame's count belong to buffers that are gone.
+        while (greenmarine$lists.size() > greenmarine$taken) greenmarine$lists.removeLast();
+        for (var list : greenmarine$lists) list.clear();
+        greenmarine$taken = 0;
+        if (infos instanceof java.util.ArrayList<?> list) list.ensureCapacity(visibleSections.size());
+    }
+
+    @Redirect(method="extractSectionDrawGroups",at=@At(value="NEW",target="()Ljava/util/ArrayList;"))
+    private java.util.ArrayList<DynamicGpuData.IndexedDraw> greenmarine$list() {
+        if (greenmarine$taken == greenmarine$lists.size()) greenmarine$lists.add(new java.util.ArrayList<>());
+        return greenmarine$lists.get(greenmarine$taken++);
     }
 
     @WrapOperation(method="extractSectionDrawGroups",at=@At(value="NEW",target="(IIIF)Lnet/minecraft/client/renderer/DynamicGpuData$ChunkSectionInfo;"))

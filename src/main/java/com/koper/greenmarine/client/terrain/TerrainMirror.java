@@ -19,7 +19,6 @@ public final class TerrainMirror {
     private static final int INITIAL=16<<20;
     private static final Map<GpuBuffer,Mirror> MIRRORS=new IdentityHashMap<>();
     private static volatile boolean enabled;
-    private static ByteBuffer scratch;
     private static long uploads;
     private TerrainMirror() {}
 
@@ -38,18 +37,18 @@ public final class TerrainMirror {
         long offset=recordOffset(slice.vertexBufferOffset(),layer.vertexFormat().getVertexSize());
         var mirror=MIRRORS.computeIfAbsent(slice.vertexBuffer(),key->new Mirror());
         if(records.mirror==mirror && records.mirrorOffset==offset)return;
-        byte[] bytes=records.rawRecords();var encoder=RenderSystem.getDevice().createCommandEncoder();
-        if(offset+bytes.length>mirror.capacity) {
+        // A worker may already have retired this mesh; its replacement brings its own records.
+        var bytes=records.rawRecords();if(bytes==null)return;
+        int length=bytes.remaining();var encoder=RenderSystem.getDevice().createCommandEncoder();
+        if(offset+length>mirror.capacity) {
             long capacity=Math.max(INITIAL,mirror.capacity);
-            while(capacity<offset+bytes.length)capacity*=2;
+            while(capacity<offset+length)capacity*=2;
             long size=capacity;
             var grown=HostStorage.create(()->RenderSystem.getDevice().createBuffer(()->"GreenMarine terrain attribute mirror",GpuBuffer.USAGE_COPY_SRC|GpuBuffer.USAGE_COPY_DST|GpuBuffer.USAGE_UNIFORM,size));
             if(mirror.buffer!=null) {encoder.copyToBuffer(mirror.buffer.slice(),grown.slice(0,mirror.capacity));mirror.buffer.close();}
             mirror.buffer=grown;mirror.capacity=capacity;
         }
-        if(scratch==null || scratch.capacity()<bytes.length)scratch=ByteBuffer.allocateDirect(Math.max(1<<20,Integer.highestOneBit(bytes.length)*2)).order(ByteOrder.nativeOrder());
-        scratch.clear();scratch.put(bytes).flip();
-        encoder.writeToBuffer(mirror.buffer.slice(offset,bytes.length),scratch);
+        encoder.writeToBuffer(mirror.buffer.slice(offset,length),bytes.duplicate());
         records.mirror=mirror;records.mirrorOffset=offset;uploads++;
     }
     /** Null when nothing from this heap was captured. */

@@ -520,47 +520,48 @@ public final class PackRenderer {
         var descriptor=com.mojang.renderpearl.api.commands.RenderPassDescriptor.builder(()->"GreenMarine "+fragment);
         for(var output:outputs)descriptor.withColorAttachment(output);
         try (var pass = encoder.createRenderPass(descriptor.build())) {
-            pass.setPipeline(compiled); pass.setUniform("MarineFrame",uniform);
-            pass.setUniform("ColorSampler",color,RenderSystem.getSamplerCache().getClampToEdge(SceneTargets.integer(color.texture().getFormat())?FilterMode.NEAREST:FilterMode.LINEAR));
-            pass.setUniform("DepthSampler",depth,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-            pass.setUniform("LightmapSampler",lightmapInput,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
-            pass.setUniform("SceneSampler",scene,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+            pass.setPipeline(compiled);var bound=PassUniforms.of(pass,compiled);
+            bound.setUniform("MarineFrame",uniform);
+            bound.setUniform("ColorSampler",color,RenderSystem.getSamplerCache().getClampToEdge(SceneTargets.integer(color.texture().getFormat())?FilterMode.NEAREST:FilterMode.LINEAR));
+            bound.setUniform("DepthSampler",depth,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+            bound.setUniform("LightmapSampler",lightmapInput,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+            bound.setUniform("SceneSampler",scene,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
             if(voxels!=null) {
                 var surfaceNormals=com.koper.greenmarine.client.world.WorldPrograms.surfaceNormalDepth();
                 var surfaceAlbedo=com.koper.greenmarine.client.world.WorldPrograms.surfaceAlbedo();
-                pass.setUniform("MarineEnvironment",environment);
-                pass.setUniform("MarineSurfaceFrame",surfaceFrame);
-                pass.setUniform("MarineSurfaceNormalDepth",surfaceNormals==null?com.koper.greenmarine.client.rt.RayWorld.normals():surfaceNormals,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-                pass.setUniform("MarineSurfaceAlbedo",surfaceAlbedo==null?com.koper.greenmarine.client.rt.RayWorld.albedo():surfaceAlbedo,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
-                pass.setUniform("RaySurfaceFrame",surfaceRayData);
-                pass.setUniform("RaySurfaceLighting",com.koper.greenmarine.client.rt.RayWorld.surfaceLighting(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
-                pass.setUniform("RayReflection",com.koper.greenmarine.client.rt.RayWorld.reflections(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
-                pass.setUniform("RaySurfaceExtra",com.koper.greenmarine.client.rt.RayWorld.surfaceExtra(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
-                pass.setUniform("RayFrame",rayData);
-                pass.setUniform("RayLighting",com.koper.greenmarine.client.rt.RayWorld.lighting(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
-                pass.setUniform("RayNormalDepth",com.koper.greenmarine.client.rt.RayWorld.normals(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-                pass.setUniform("RayAlbedo",com.koper.greenmarine.client.rt.RayWorld.albedo(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
-                pass.setUniform("VoxelFrame",voxels);
-                pass.setUniform("VoxelMaterials",materials,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-                pass.setUniform("MarineHeightField",heightField,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+                bound.setUniform("MarineEnvironment",environment);
+                bound.setUniform("MarineSurfaceFrame",surfaceFrame);
+                bound.setUniform("MarineSurfaceNormalDepth",surfaceNormals==null?com.koper.greenmarine.client.rt.RayWorld.normals():surfaceNormals,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+                bound.setUniform("MarineSurfaceAlbedo",surfaceAlbedo==null?com.koper.greenmarine.client.rt.RayWorld.albedo():surfaceAlbedo,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                bound.setUniform("RaySurfaceFrame",surfaceRayData);
+                bound.setUniform("RaySurfaceLighting",com.koper.greenmarine.client.rt.RayWorld.surfaceLighting(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                bound.setUniform("RayReflection",com.koper.greenmarine.client.rt.RayWorld.reflections(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                bound.setUniform("RaySurfaceExtra",com.koper.greenmarine.client.rt.RayWorld.surfaceExtra(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                bound.setUniform("RayFrame",rayData);
+                bound.setUniform("RayLighting",com.koper.greenmarine.client.rt.RayWorld.lighting(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                bound.setUniform("RayNormalDepth",com.koper.greenmarine.client.rt.RayWorld.normals(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+                bound.setUniform("RayAlbedo",com.koper.greenmarine.client.rt.RayWorld.albedo(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                bound.setUniform("VoxelFrame",voxels);
+                bound.setUniform("VoxelMaterials",materials,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+                bound.setUniform("MarineHeightField",heightField,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
             }
             if(history!=null) {
-                pass.setUniform("MarineHistoryFrame",historyData);
-                pass.setUniform("HistorySampler",history.color(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
-                pass.setUniform("HistoryNormalDepth",history.normals(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+                bound.setUniform("MarineHistoryFrame",historyData);
+                bound.setUniform("HistorySampler",history.color(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR));
+                bound.setUniform("HistoryNormalDepth",history.normals(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
                 if(history.lightingHistory) {
-                    pass.setUniform("HistoryAlbedoMaterial",history.albedoMaterial.getColorTextureView(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
-                    pass.setUniform("HistorySceneDepth",history.sceneDepthView,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+                    bound.setUniform("HistoryAlbedoMaterial",history.albedoMaterial.getColorTextureView(),RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
+                    bound.setUniform("HistorySceneDepth",history.sceneDepthView,RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST));
                 }
             }
-            PackCompute.bindRaster(pass);
-            uniformBindings.slices().forEach(pass::setUniform);
+            PackCompute.bindRaster(bound);
+            uniformBindings.slices().forEach(bound::setUniform);
             for(var binding:namedInputs.entrySet()) {
                 String producer=inputSources.getOrDefault(binding.getKey(),binding.getKey());
                 var texSpec=PackCompute.textureSpec(producer);
                 var filter=(texSpec!=null?!texSpec.linear():(DEPTHS.owns(binding.getValue()) || SHADOWS.owns(binding.getValue()) || SceneTargets.integer(binding.getValue().texture().getFormat())))?FilterMode.NEAREST:FilterMode.LINEAR;
                 var sampler=(texSpec!=null && texSpec.repeat())?RenderSystem.getSamplerCache().getRepeat(filter):RenderSystem.getSamplerCache().getClampToEdge(filter);
-                pass.setUniform(binding.getKey(),binding.getValue(),sampler);
+                bound.setUniform(binding.getKey(),binding.getValue(),sampler);
             }
             pass.draw(vertices,1,0,0);
         }
