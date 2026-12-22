@@ -20,6 +20,7 @@
     "TerrainGenerationMixin",
     "TerrainDrawPreparationMixin",
     "TerrainDrawSliceMixin",
+    "TerrainAllocationMixin",
     "TerrainDrawSeparateMixin",
     "TerrainDrawIndirectMixin",
     "PipelineCacheMixin",

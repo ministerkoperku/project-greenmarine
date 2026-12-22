@@ -16,7 +16,7 @@ public final class SceneRunner {
     private static JsonArray scenes;
     private static final JsonObject REPORT = new JsonObject();
     private static int index = -1, ticks, warmup;
-    private static boolean measuring, done;
+    private static boolean measuring, done, ending, drying;
     private static volatile boolean captured;
     private static long last, started = System.nanoTime();
     private static final long[] TIMES = new long[1 << 20];
@@ -65,12 +65,14 @@ public final class SceneRunner {
             if (warmup > 40) begin(client, 0);
             return;
         }
+        if (ending) { if (!clearing(client)) finish(client); return; }
         var scene = scenes.get(index).getAsJsonObject();
         ticks++;
         hold(client, scene);
         int settle = scene.has("settle") ? scene.get("settle").getAsInt() : 160;
         int measure = scene.has("measure") ? scene.get("measure").getAsInt() : 100;
-        if (ticks == settle) { captured = false; capture(client, scene.get("name").getAsString()); }
+        if (ticks == settle) { captured = false; capture(client, scene.get("name").getAsString());
+            UniformDump.write(OUTPUT.resolve(scene.get("name").getAsString() + ".uniforms.json"), net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("iris")); }
         if (ticks <= settle) return;
         if (!captured) { ticks = settle; return; }
         // The readback stall must not land in the measured window.
@@ -79,7 +81,7 @@ public final class SceneRunner {
             measuring = false;
             record(scene.get("name").getAsString(), client);
             if (index + 1 < scenes.size()) begin(client, index + 1);
-            else finish(client);
+            else ending = true;
         }
     }
 
@@ -91,6 +93,23 @@ public final class SceneRunner {
         var p = scene.getAsJsonArray("pos");
         command(client, "tp @a " + p.get(0) + " " + p.get(1) + " " + p.get(2) + " " + p.get(3) + " " + p.get(4));
         hud(client, !scene.has("gui") || !scene.get("gui").getAsBoolean());
+        restartClock();
+    }
+
+    /** Animation time counts from the scene's start in both renderers, so waves and leaves are captured in the same phase. */
+    private static void restartClock() {
+        try {
+            if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("iris")) {
+                var timer = Class.forName("net.irisshaders.iris.uniforms.SystemTimeUniforms").getField("TIMER").get(null);
+                timer.getClass().getMethod("reset").invoke(timer);
+            } else {
+                var inputs = Class.forName("com.koper.greenmarine.client.PackRenderer").getDeclaredField("HOST_INPUTS");
+                inputs.setAccessible(true);
+                var counter = inputs.getType().getDeclaredField("frameTimeCounter");
+                counter.setAccessible(true);
+                counter.setFloat(inputs.get(null), 0);
+            }
+        } catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
     }
 
     /** Pins the exact view so both renderers see the same camera even after interpolation. */
@@ -157,6 +176,12 @@ public final class SceneRunner {
     }
     private static double round(double value) { return Math.round(value * 100) / 100.0; }
 
+    /** The world is saved on exit, and a run that starts in fading rain would not match one that starts dry. */
+    private static boolean clearing(Minecraft client) {
+        if (client.level == null || client.level.getRainLevel(1) == 0) return false;
+        if (!drying) { drying = true; command(client, "weather clear"); }
+        return true;
+    }
     private static void finish(Minecraft client) {
         done = true;
         try {

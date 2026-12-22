@@ -13,6 +13,9 @@ import net.minecraft.world.level.Level;
 import net.minecraft.world.level.LightLayer;
 import net.minecraft.world.level.biome.Biome;
 import net.minecraft.world.level.material.FogType;
+import net.minecraft.world.effect.MobEffects;
+import com.koper.greenmarine.api.pack.PackInputs;
+import com.koper.greenmarine.api.pack.PackShadow;
 import org.joml.Matrix4f;
 import org.joml.Matrix4fc;
 import org.joml.Vector4f;
@@ -28,16 +31,16 @@ public final class IrisFrameInputs {
     public record Input(Object worldIdentity, Object packIdentity, long frameStartNanos, boolean paused,
                         int width, int height, double cameraX, double cameraY, double cameraZ,
                         float[] projection, float[] modelView, boolean hostZeroToOne, boolean hostReversedDepth,
-                        float sunDegrees, float moonDegrees, float sunPathDegrees, Map<String,Object> hostValues, ShadowVolume shadow) {
+                        float sunDegrees, float moonDegrees, float sunPathDegrees, Map<String,Object> hostValues, ShadowVolume shadow, PackInputs.Halflives halflives) {
         public Input(Object worldIdentity, Object packIdentity, long frameStartNanos, boolean paused,
                      int width, int height, double cameraX, double cameraY, double cameraZ,
                      float[] projection, float[] modelView, boolean hostZeroToOne, boolean hostReversedDepth,
                      float sunDegrees, float moonDegrees, float sunPathDegrees, Map<String,Object> hostValues) {
             this(worldIdentity,packIdentity,frameStartNanos,paused,width,height,cameraX,cameraY,cameraZ,projection,modelView,hostZeroToOne,hostReversedDepth,
-                sunDegrees,moonDegrees,sunPathDegrees,hostValues,ShadowVolume.DEFAULT);
+                sunDegrees,moonDegrees,sunPathDegrees,hostValues,ShadowVolume.DEFAULT,PackInputs.Halflives.DEFAULT);
         }
         public Input {
-            Objects.requireNonNull(shadow);
+            Objects.requireNonNull(shadow);Objects.requireNonNull(halflives);
             Objects.requireNonNull(worldIdentity); Objects.requireNonNull(packIdentity);
             if(width<=0||height<=0)throw new IllegalArgumentException("Invalid frame dimensions");
             for(double value:new double[]{cameraX,cameraY,cameraZ,sunDegrees,moonDegrees,sunPathDegrees})
@@ -162,18 +165,16 @@ public final class IrisFrameInputs {
         values.put("moonPosition",celestial(view,input.moonDegrees,input.sunPathDegrees));
         var up=new Matrix4f(view).rotateY((float)Math.toRadians(-90)).transform(new Vector4f(0,100,0,0));
         values.put("upPosition",new float[]{up.x,up.y,up.z});
-        // Smooth eye brightness & wetness follow Iris exponential halflife semantics.
         int[] eyeBright=values.get("eyeBrightness") instanceof int[] eb?eb:new int[]{0,240};
         float rain=values.get("rainStrength") instanceof Float r?r:0f;
         if(!initialized) {smoothEyeBlock=eyeBright[0];smoothEyeSky=eyeBright[1];smoothWetness=rain;}
-        else if(!input.paused && frameTime>0f) {
-            float alphaEye=1f-(float)Math.exp(-frameTime*Math.log(2)/3.0);
+        else {
+            float alphaEye=smoothing(frameTime,input.halflives.eyeBrightness());
             smoothEyeBlock+=(eyeBright[0]-smoothEyeBlock)*alphaEye;
             smoothEyeSky+=(eyeBright[1]-smoothEyeSky)*alphaEye;
-            float wetRate=rain>smoothWetness?1f-(float)Math.exp(-frameTime*Math.log(2)/10.0):1f-(float)Math.exp(-frameTime*Math.log(2)/30.0);
-            smoothWetness+=(rain-smoothWetness)*wetRate;
+            smoothWetness+=(rain-smoothWetness)*smoothing(frameTime,rain>smoothWetness?input.halflives.wetness():input.halflives.dryness());
         }
-        values.putIfAbsent("eyeBrightnessSmooth",new int[]{Math.round(smoothEyeBlock),Math.round(smoothEyeSky)});
+        values.putIfAbsent("eyeBrightnessSmooth",new int[]{(int)smoothEyeBlock,(int)smoothEyeSky});
         values.putIfAbsent("wetness",smoothWetness);
         values.putIfAbsent("centerDepthSmooth",.5f);
         values.putIfAbsent("alphaTestRef",.1f);
@@ -183,16 +184,15 @@ public final class IrisFrameInputs {
         values.putIfAbsent("darknessLightFactor",0f);
         values.putIfAbsent("heldItemId",0);
         values.putIfAbsent("heldItemId2",0);
-        values.putIfAbsent("currentRenderedItemId",0);
+        values.putIfAbsent("currentRenderedItemId",-1);
         values.putIfAbsent("entityId",0);
-        values.putIfAbsent("blockEntityId",0);
+        values.putIfAbsent("blockEntityId",-1);
         values.putIfAbsent("vehicleId",0);
         values.putIfAbsent("entityColor",new float[]{0,0,0,0});
         float far=values.get("far") instanceof Float f?f:256f;
         values.putIfAbsent("farPlane",far);
-        values.putIfAbsent("fogEnd",far);
-        values.putIfAbsent("fogColor",new float[]{.7f,.8f,.95f});
-        values.putIfAbsent("iris_FogColor",new float[]{.7f,.8f,.95f,1f});
+        values.putIfAbsent("fogStart",0f);values.putIfAbsent("fogEnd",far);
+        values.putIfAbsent("fogColor",new float[3]);values.putIfAbsent("iris_FogColor",new float[4]);
         // Same construction as Iris: the sun by day, the moon by night, then a snap to the interval grid.
         float moonAngle=input.moonDegrees+90;if(moonAngle<0)moonAngle+=360;else if(moonAngle>360)moonAngle-=360;
         float shadowAngle=(angle<180?angle:moonAngle)/360f;
@@ -222,9 +222,13 @@ public final class IrisFrameInputs {
         return result;
     }
 
+    private static float smoothing(float seconds,float halflife) {
+        return halflife==0?1:1f-(float)Math.exp(-seconds*Math.log(2)/(halflife*.1));
+    }
+
     /** Real client adapter; invoke on the render thread after extraction and before pack passes.
      * sunPathDegrees must come from the active pack directive, not the vanilla sky path. */
-    public Snapshot capture(GameRenderer renderer,Matrix4fc hostProjection,Object packIdentity,long frameStartNanos,float sunPathDegrees,com.koper.greenmarine.api.pack.PackShadow shadow) {
+    public Snapshot capture(GameRenderer renderer,Matrix4fc hostProjection,Object packIdentity,long frameStartNanos,float sunPathDegrees,PackInputs.Halflives halflives,PackShadow shadow) {
         var client=Minecraft.getInstance();var level=client.level;
         if(level==null)throw new IllegalStateException("Iris frame inputs require a loaded world");
         var state=renderer.gameRenderState().levelRenderState;var renderCamera=state.cameraRenderState;
@@ -254,7 +258,23 @@ public final class IrisFrameInputs {
         var vehicle=player==null?null:player.getVehicle();values.put("vehicleInWater",vehicle!=null&&vehicle.isInShallowWater());
         FogType fluid=mainCamera.getFluidInCamera();
         values.put("isEyeInWater",fluid==FogType.WATER?1:fluid==FogType.LAVA&&(player==null||!player.isSpectator())?2:fluid==FogType.POWDER_SNOW?3:0);
+        var fog=renderCamera.fogData;
+        values.put("fogStart",fog.environmentalStart);values.put("fogEnd",fog.environmentalEnd);
+        values.put("fogColor",new float[]{fog.color.x,fog.color.y,fog.color.z});
+        values.put("iris_FogColor",new float[]{fog.color.x,fog.color.y,fog.color.z,fog.color.w});
+        var sky=mainCamera.attributeProbe().getValue(EnvironmentAttributes.SKY_COLOR,partial);
+        values.put("skyColor",new float[]{sky.x(),sky.y(),sky.z()});
+        values.put("isRightHanded",client.options.mainHand().get()==net.minecraft.world.entity.HumanoidArm.RIGHT);
         var cameraEntity=client.getCameraEntity();
+        if(cameraEntity instanceof LivingEntity living) {
+            var blindness=living.getEffect(MobEffects.BLINDNESS);var darkness=living.getEffect(MobEffects.DARKNESS);
+            values.put("blindness",blindness==null?0f:blindness.isInfiniteDuration()?1f:Math.clamp(blindness.getDuration()/20f,0f,1f));
+            values.put("darknessFactor",darkness==null?0f:darkness.getBlendFactor(living,partial));
+            float vision=living.hasEffect(MobEffects.NIGHT_VISION)?GameRenderer.nightVisionScale(living,partial):0;
+            if(vision<=0 && player!=null && player.hasEffect(MobEffects.CONDUIT_POWER))vision=player.getWaterVision();
+            values.put("nightVision",Math.clamp(vision,0f,1f));
+        }
+        values.put("darknessLightFactor",renderer.gameRenderState().lightmapRenderState.darknessEffectScale);
         if(cameraEntity!=null) {
             var feet=cameraEntity.position();var eyeBlock=BlockPos.containing(feet.x,cameraEntity.getEyeY(),feet.z);
             values.put("eyeBrightness",new int[]{level.getBrightness(LightLayer.BLOCK,eyeBlock)*16,level.getBrightness(LightLayer.SKY,eyeBlock)*16});
@@ -272,10 +292,7 @@ public final class IrisFrameInputs {
         }
         values.put("lightningBoltPosition",lightning);
         if(player!=null) {
-            values.put("nightVision",player.hasEffect(net.minecraft.world.effect.MobEffects.NIGHT_VISION)?1f:0f);
-            values.put("blindness",player.hasEffect(net.minecraft.world.effect.MobEffects.BLINDNESS)?1f:0f);
-            values.put("darknessFactor",player.hasEffect(net.minecraft.world.effect.MobEffects.DARKNESS)?1f:0f);
-            values.put("darknessLightFactor",player.hasEffect(net.minecraft.world.effect.MobEffects.DARKNESS)?1f:0f);
+            values.put("playerMood",Math.clamp(player.getCurrentMood(),0f,1f));
             var biome=level.getBiome(player.blockPosition());
             values.put("biome",biomeId(biome.unwrapKey().map(key->key.identifier().toString()).orElse("")));
             var tags=new HashSet<String>();for(var entry:BiomeTagBindings.TAGS.entrySet())if(biome.is(entry.getValue()))tags.add(entry.getKey());
@@ -294,7 +311,7 @@ public final class IrisFrameInputs {
         return sample(new Input(level,packIdentity,frameStartNanos,client.isPaused(),target.width,target.height,
             renderCamera.pos.x,renderCamera.pos.y,renderCamera.pos.z,cleanProj.get(new float[16]),combinedView.get(new float[16]),
             RenderSystem.getDevice().getDeviceInfo().isZZeroToOne(),true,sun,moon,sunPathDegrees,values,
-            shadow==null?ShadowVolume.DEFAULT:new ShadowVolume(shadow.distance(),shadow.near(),shadow.far(),shadow.interval())));
+            shadow==null?ShadowVolume.DEFAULT:new ShadowVolume(shadow.distance(),shadow.near(),shadow.far(),shadow.interval()),halflives));
     }
 
     /** Iris returns -1 outside survival; health and air are normalized, maximum health is raw. */

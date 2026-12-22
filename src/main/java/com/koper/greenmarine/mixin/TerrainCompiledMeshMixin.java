@@ -9,6 +9,9 @@ public abstract class TerrainCompiledMeshMixin implements TerrainAttachment {
     @Unique private volatile TerrainSidecarData greenmarine$terrain;
     public TerrainSidecarData greenmarine$terrainData(){return greenmarine$terrain;}
     public void greenmarine$terrainData(TerrainSidecarData data){greenmarine$terrain=data;}
+    @Unique private SectionRenderDispatcher.RenderSectionBufferSlice[] greenmarine$slices;
+    public SectionRenderDispatcher.RenderSectionBufferSlice[] greenmarine$slices(){return greenmarine$slices;}
+    public void greenmarine$slices(SectionRenderDispatcher.RenderSectionBufferSlice[] slices){greenmarine$slices=slices;}
     @Inject(method="<init>",at=@At("RETURN"))
     private void greenmarine$transfer(TranslucencyPointOfView pov,SectionCompiler.Results results,long started,CallbackInfo ci){var source=(TerrainAttachment)(Object)results;var data=source.greenmarine$terrainData();source.greenmarine$terrainData(null);if(data!=null&&data.current()){greenmarine$terrain=data;TerrainSidecars.published(this);}else if(data!=null)data.close();}
     @Inject(method="close",at=@At("HEAD"))

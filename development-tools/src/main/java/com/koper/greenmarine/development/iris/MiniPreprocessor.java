@@ -8,27 +8,31 @@ import java.util.*;
  */
 public final class MiniPreprocessor {
     private final Map<String, String> macros;
+    private final Set<String> functions = new HashSet<>();
     private int evalDepth;
 
     public MiniPreprocessor(Map<String, String> macros) { this.macros = new LinkedHashMap<>(macros); }
     public Map<String, String> macros() { return Collections.unmodifiableMap(macros); }
 
     /** Returns active non-directive lines; continuation backslashes are joined first. */
-    public List<String> process(String text) { return process(text, false); }
+    public List<String> process(String text) { return process(text, false, false); }
+
+    /** As process, with object-like macros replaced in the remaining lines; ID maps name whole block lists that way. */
+    public List<String> processExpanded(String text) { return process(text, false, true); }
 
     /**
      * Resolves conditionals but keeps active #define/#undef and other directives for a real preprocessor to expand.
      * Redefinitions get an #undef first: OptiFine/Iris accept them, glslang refuses.
      */
-    public String resolveConditionals(String text) { return String.join("\n", process(text, true)); }
+    public String resolveConditionals(String text) { return String.join("\n", process(text, true, false)); }
 
-    private List<String> process(String text, boolean keepDirectives) {
+    private List<String> process(String text, boolean keepDirectives, boolean expand) {
         var out = new ArrayList<String>();
         var stack = new ArrayDeque<boolean[]>(); // {branchActive, anyBranchTaken, parentActive}
         boolean active = true;
         for (String line : joinContinuations(text)) {
             String trimmed = line.strip();
-            if (!trimmed.startsWith("#")) { out.add(active ? line : ""); continue; }
+            if (!trimmed.startsWith("#")) { out.add(!active ? "" : expand ? expand(line, new HashSet<>()) : line); continue; }
             String directive = trimmed.substring(1).strip();
             String word = directive.split("[\\s(]", 2)[0], rest = directive.substring(word.length()).strip();
             rest = stripComment(rest);
@@ -60,6 +64,8 @@ public final class MiniPreprocessor {
                     String name = rest.substring(0, split);
                     // function-like macros only matter as "defined" here
                     if (keepDirectives) { if (macros.containsKey(name)) out.add("#undef " + name); out.add(line); }
+                    boolean function = split < rest.length() && rest.charAt(split) == '(';
+                    if (function) functions.add(name); else functions.remove(name);
                     macros.put(name, split < rest.length() && rest.charAt(split) == '(' ? "1" : rest.substring(split).strip());
                     continue;
                 }
@@ -69,6 +75,16 @@ public final class MiniPreprocessor {
             if (keepDirectives && !word.equals("undef")) out.add("");
         }
         return out;
+    }
+    private static final java.util.regex.Pattern NAME = java.util.regex.Pattern.compile("(?<![A-Za-z0-9_])[A-Za-z_][A-Za-z0-9_]*");
+    private String expand(String line, Set<String> active) {
+        return NAME.matcher(line).replaceAll(match -> {
+            String name = match.group(), value = functions.contains(name) ? null : macros.get(name);
+            if (value == null || !active.add(name)) return java.util.regex.Matcher.quoteReplacement(name);
+            String expanded = expand(value, active);
+            active.remove(name);
+            return java.util.regex.Matcher.quoteReplacement(expanded);
+        });
     }
     private static String stripComment(String text) {
         int line = text.indexOf("//"), block = text.indexOf("/*");

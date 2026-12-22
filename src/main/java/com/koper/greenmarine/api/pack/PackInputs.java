@@ -13,14 +13,26 @@ import java.util.*;
 public final class PackInputs {
     public static final int MAX_CONSTANTS=256,MAX_COMPONENTS=65_536,MAX_ARRAY_LENGTH=16_384;
     public static final PackInputs NONE=new PackInputs(Map.of(),List.of(),0);
-    private static final Set<String> KEYS=Set.of("constants","expressions","sunPathRotation");
+    private static final Set<String> KEYS=Set.of("constants","expressions","sunPathRotation","halflives");
+    /** Smoothing half-lives in tenths of a second, as Iris directives give them; the defaults are Iris's own. */
+    public record Halflives(float eyeBrightness,float wetness,float dryness) {
+        public static final Halflives DEFAULT=new Halflives(10,600,200);
+        public Halflives {
+            for(float value:new float[]{eyeBrightness,wetness,dryness})if(!Float.isFinite(value) || value<0)throw invalid("Half-lives must be finite and nonnegative");
+        }
+    }
     private static final Set<String> EXPRESSION_KEYS=Set.of("kind","type","name","expression");
     private final Map<String,Object> constants;
     private final List<UniformExpressions.Declaration> expressions;
     private final float sunPathRotation;
+    private final Halflives halflives;
     private final UniformExpressions.Program program;
 
     public PackInputs(Map<String,?> constants,List<UniformExpressions.Declaration> expressions,float sunPathRotation) {
+        this(constants,expressions,sunPathRotation,Halflives.DEFAULT);
+    }
+    public PackInputs(Map<String,?> constants,List<UniformExpressions.Declaration> expressions,float sunPathRotation,Halflives halflives) {
+        this.halflives=Objects.requireNonNull(halflives);
         if(constants==null||constants.size()>MAX_CONSTANTS)throw invalid("Expected at most "+MAX_CONSTANTS+" constants");
         if(expressions==null||expressions.size()>UniformExpressions.Limits.DEFAULT.declarations())throw invalid("Invalid expression count");
         if(!Float.isFinite(sunPathRotation))throw invalid("sunPathRotation must be finite");
@@ -52,6 +64,7 @@ public final class PackInputs {
     }
     public List<UniformExpressions.Declaration> expressions(){return expressions;}
     public float sunPathRotation(){return sunPathRotation;}
+    public Halflives halflives(){return halflives;}
     public UniformExpressions.Program program(){return program;}
 
     /** Missing optional configuration is NONE. Explicit fields require their actual JSON types;
@@ -94,7 +107,19 @@ public final class PackInputs {
             if(!node.isJsonPrimitive()||!node.getAsJsonPrimitive().isNumber())throw invalid("sunPathRotation must be a number");
             rotation=((Number)jsonScalar(node,"sunPathRotation")).floatValue();
         }
-        return new PackInputs(constants,expressions,rotation);
+        var halflives=Halflives.DEFAULT;
+        if(object.has("halflives")) {
+            if(!object.get("halflives").isJsonObject())throw invalid("halflives must be an object");
+            var node=object.getAsJsonObject("halflives");keys(node,Set.of("eyeBrightness","wetness","dryness"),"halflives");
+            halflives=new Halflives(halflife(node,"eyeBrightness",halflives.eyeBrightness()),halflife(node,"wetness",halflives.wetness()),halflife(node,"dryness",halflives.dryness()));
+        }
+        return new PackInputs(constants,expressions,rotation,halflives);
+    }
+    private static float halflife(JsonObject object,String name,float fallback) {
+        if(!object.has(name))return fallback;
+        var node=object.get(name);
+        if(!node.isJsonPrimitive()||!node.getAsJsonPrimitive().isNumber())throw invalid(name+" half-life must be a number");
+        return node.getAsFloat();
     }
 
     private static Object constant(Object value,String name) {

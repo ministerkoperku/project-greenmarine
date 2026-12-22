@@ -26,7 +26,12 @@ public final class IrisNativeInputs {
             var unresolved=new JsonObject();entry.add("unresolvedOptionMacros",unresolved);
             var config=new JsonObject();var constants=new JsonObject();config.add("constants",constants);config.add("expressions",declarations.deepCopy());
             try {
-                config.addProperty("sunPathRotation",sunPath(world));
+                config.addProperty("sunPathRotation",directive(world,"sunPathRotation",0));
+                var halflives=new JsonObject();config.add("halflives",halflives);
+                halflives.addProperty("eyeBrightness",directive(world,"eyeBrightnessHalflife",10));
+                // Iris stores drynessHalflife in its wetness field, so drying always takes the default.
+                halflives.addProperty("wetness",directive(world,"drynessHalflife",directive(world,"wetnessHalflife",600)));
+                halflives.addProperty("dryness",200);
                 var initial=PackInputs.parse(config);
                 for(String reference:initial.program().requiredInputs()) {
                     String name=root(reference);String macro=plan.optionMacros().get(name);
@@ -47,21 +52,21 @@ public final class IrisNativeInputs {
         }
         return document;
     }
-    private static float sunPath(IrisPipelinePlan.World world) {
+    private static float directive(IrisPipelinePlan.World world,String name,float fallback) {
         BigDecimal selected=null;
         for(var program:world.programs())if(program.enabled()) {
             var stages=new ArrayList<IrisPipelinePlan.Stage>(program.stages().values());stages.addAll(program.computes());
             for(var stage:stages) {
-                var constant=stage.constants().get("sunPathRotation");if(constant==null)continue;
+                var constant=stage.constants().get(name);if(constant==null)continue;
                 JsonPrimitive value=literal(constant.expression());
-                if(!value.isNumber())throw new IllegalArgumentException("sunPathRotation must be numeric in "+stage.path());
+                if(!value.isNumber())throw new IllegalArgumentException(name+" must be numeric in "+stage.path());
                 var next=value.getAsBigDecimal();
-                if(selected!=null && selected.compareTo(next)!=0)throw new IllegalArgumentException("Conflicting sunPathRotation directives in "+world.folder());
+                if(selected!=null && selected.compareTo(next)!=0)throw new IllegalArgumentException("Conflicting "+name+" directives in "+world.folder());
                 selected=next;
             }
         }
-        float result=selected==null?0:selected.floatValue();
-        if(!Float.isFinite(result))throw new IllegalArgumentException("sunPathRotation is outside float range");
+        float result=selected==null?fallback:selected.floatValue();
+        if(!Float.isFinite(result))throw new IllegalArgumentException(name+" is outside float range");
         return result;
     }
     /** Resolve exact literals only. Symbolic option expressions remain explicit requirements. */

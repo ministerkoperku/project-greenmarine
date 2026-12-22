@@ -43,7 +43,7 @@ public final class IrisNativeTerrain {
         var logicalLines=new ArrayList<String>();
         var current=new StringBuilder();
         boolean continuing=false;
-        for(String raw:new MiniPreprocessor(plan.optionMacros()).process(sources.text("block.properties").orElse(""))) {
+        for(String raw:new MiniPreprocessor(plan.optionMacros()).processExpanded(sources.text("block.properties").orElse(""))) {
             String stripped=raw.strip();
             if(!continuing && (stripped.isEmpty() || stripped.startsWith("#") || stripped.startsWith("!")))continue;
             if(stripped.endsWith("\\")) {

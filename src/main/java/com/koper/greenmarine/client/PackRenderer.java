@@ -220,7 +220,7 @@ public final class PackRenderer {
             for(var name:uniformResources)uniformSources.addAll(ShaderRuntime.active().definition().resources().uniforms().get(name).sources().values());
             // Capture/upload once; every phase uses these exact values and immutable GPU slices.
             var inputConfig=ShaderRuntime.active().definition().uniformInputs();
-            var snapshot=uniformSources.isEmpty() && shadow==null?null:HOST_INPUTS.capture(renderer,PROJECTION,ShaderRuntime.active(),System.nanoTime(),inputConfig.sunPathRotation(),shadow);
+            var snapshot=uniformSources.isEmpty() && shadow==null?null:HOST_INPUTS.capture(renderer,PROJECTION,ShaderRuntime.active(),System.nanoTime(),inputConfig.sunPathRotation(),inputConfig.halflives(),shadow);
             var hostValues=snapshot==null?Map.<String,Object>of():CUSTOM_INPUTS.resolve(inputConfig,Minecraft.getInstance().level,ShaderRuntime.active(),snapshot,uniformSources);
             UNIFORMS.prepare(ShaderRuntime.active().definition().resources(),uniformResources,encoder,hostValues);
             var camera=renderer.gameRenderState().levelRenderState.cameraRenderState;

@@ -23,6 +23,9 @@ import org.joml.Vector4f;
  */
 public final class PbrAtlas implements AutoCloseable {
     private static final int EMPTY_SPECULAR=0,FLAT_NORMAL=0xFF8080FF; // ARGB: a=255, r=128, g=128, b=255
+    // Iris's own default; one step off centre, which tilts mirror reflections the other way.
+    private static final int IRIS_FLAT_NORMAL=0xFF7F7FFF;
+    private boolean builtAuthoredOnly;
     private GpuTexture specular,normal,presence,emptySpecular,emptyNormal,emptyPresence;
     private GpuTextureView specularView,normalView,presenceView,emptySpecularView,emptyNormalView,emptyPresenceView;
     private GpuTexture builtFor;
@@ -48,16 +51,16 @@ public final class PbrAtlas implements AutoCloseable {
         var client=Minecraft.getInstance();
         TextureAtlas atlas=client.getAtlasManager().getAtlasOrThrow(net.minecraft.data.AtlasIds.BLOCKS);
         var atlasTexture=atlas.getTexture();
+        // Inferred and addon texels use our own encoding, which an imported Iris pack would misread as LabPBR.
+        var pack=com.koper.greenmarine.client.ShaderRuntime.active();
+        boolean authoredOnly=pack!=null && pack.definition().terrain().enabled();
         long materialGeneration=com.koper.greenmarine.api.material.MaterialAddons.generation();
-        if(atlasTexture==builtFor && materialGeneration==builtMaterialsGeneration)return;
+        if(atlasTexture==builtFor && materialGeneration==builtMaterialsGeneration && authoredOnly==builtAuthoredOnly)return;
         closeMaps();
         int width=atlasTexture.getWidth(0),height=atlasTexture.getHeight(0);
         var resources=client.getResourceManager();
         try(var specularImage=new NativeImage(width,height,false);var normalImage=new NativeImage(width,height,false)) {
-            specularImage.fillRect(0,0,width,height,EMPTY_SPECULAR);normalImage.fillRect(0,0,width,height,FLAT_NORMAL);
-            // Inferred and addon texels use our own encoding, which an imported Iris pack would misread as LabPBR.
-            var pack=com.koper.greenmarine.client.ShaderRuntime.active();
-            boolean authoredOnly=pack!=null && pack.definition().terrain().enabled();
+            specularImage.fillRect(0,0,width,height,EMPTY_SPECULAR);normalImage.fillRect(0,0,width,height,authoredOnly?IRIS_FLAT_NORMAL:FLAT_NORMAL);
             specularMaps=normalMaps=0;int inferredMaps=0,addonMaps=0,builtinEmissionMaps=0;
             var mask=java.nio.ByteBuffer.allocateDirect(Math.multiplyExact(width,height));
             for(var sprite:((TextureAtlasAccessor)atlas).greenmarine$sprites().values()) {
@@ -114,7 +117,7 @@ public final class PbrAtlas implements AutoCloseable {
                 encoder.writeToTexture(specular,specularImage);encoder.writeToTexture(normal,normalImage);
                 encoder.writeToTexture(presence,mask,0,0,0,0,width,height);
             }
-            builtFor=atlasTexture;builtMaterialsGeneration=materialGeneration;
+            builtAuthoredOnly=authoredOnly;builtFor=atlasTexture;builtMaterialsGeneration=materialGeneration;
             // Renderpearl copies uploads into staging immediately; CPU images can close here.
             GreenMarine.LOGGER.info("LabPBR material maps: {} specular, {} normal, {} inferred, {} addon, {} builtin emission ({}x{} atlas)",specularMaps,normalMaps,inferredMaps,addonMaps,builtinEmissionMaps,width,height);
         }

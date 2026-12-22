@@ -92,6 +92,8 @@ class IrisExecutableExporterTest {
             #endif
             block.42=minecraft:oak_log stone
             block.-7=water:level=0
+            #define snow_entry snow:layers=1 snow:layers=2
+            block.5=snow_entry carved_pumpkin
             """);
         String vertex="""
             #version 120
@@ -110,6 +112,8 @@ class IrisExecutableExporterTest {
         assertEquals(42,definition.terrain().materialId("minecraft:oak_log",java.util.Map.of("axis","z")));
         assertEquals(-7,definition.terrain().materialId("minecraft:water",java.util.Map.of("level","0")));
         assertEquals(-1,definition.terrain().materialId("minecraft:water",java.util.Map.of("level","3")));
+        assertEquals(5,definition.terrain().materialId("minecraft:snow",java.util.Map.of("layers","2")));
+        assertEquals(5,definition.terrain().materialId("minecraft:carved_pumpkin",java.util.Map.of("facing","north")));
         assertEquals(3,definition.programs().size());
         var solid=definition.worldProgram(PackProgram.Target.TERRAIN,net.minecraft.client.renderer.RenderPipelines.SOLID_TERRAIN_MULTIDRAW.getLocation().toString());
         var cutout=definition.worldProgram(PackProgram.Target.TERRAIN,net.minecraft.client.renderer.RenderPipelines.CUTOUT_TERRAIN_MULTIDRAW.getLocation().toString());
