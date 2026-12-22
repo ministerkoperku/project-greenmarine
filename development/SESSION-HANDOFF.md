@@ -1,6 +1,35 @@
 # GreenMarine session handoff
 
-## Latest: Solstice repairs, 2026-11-09
+## Latest: imported packs against real Iris, 2026-12-22
+
+Goal set by the owner: the converted test pack at full Iris parity, faster than
+Iris, with optional GreenMarine RT. The converter stays generic; nothing
+pack-specific, and no converted pack is committed.
+
+Harness: `tools/ab-convert.sh`, then `tools/ab-scene.sh <iris|gm> <script.json> <out>`
+renders the same scenes in both and writes images, `scenes.json` and uniform
+dumps. `HITCH` log lines give a slow frame's CPU time and collections;
+`-PsceneGpu=1` and `-PsceneJfr=1` add GPU timings and a recording.
+
+Result over 11 scenes at 1898x1026 (Vulkan GreenMarine / OpenGL Iris 1.11.7 +
+Sodium): average fps is 1-9% higher in every scene. 1% lows are mixed, within
+about 12% either way. The 0.1% low is decided by whether a collection lands in
+the five-second window: in both renderers every traced frame over 6 ms coincided
+with one. GreenMarine still allocates more (about 90 against 54 MB/s on the
+render thread while turning).
+
+Images differ by RMSE .006-.019, against .005-.013 between two Iris runs.
+`river`, `underwater` and `water_top` are the furthest above that noise.
+Iris advances shader time in whole milliseconds per frame and so do we, so
+animation phase and wetness depend on the frame rate; compare scenes with that
+in mind.
+
+Open: entities, block entities and their voxel writes in the shadow pass;
+entity/blockEntity/item ids and entityColor; centerDepthSmooth (a constant .5);
+midTexCoord/tangent outside terrain; hand programs; dimensions other than the
+overworld; RT as real light instead of a final multiply.
+
+## Solstice repairs, 2026-11-09
 
 Owner paused Iris work and authorized Solstice repairs after planning. Read
 `2026-11-09-solstice-repair-plan.md` and `2026-11-09-solstice-repair-evidence.md`.
