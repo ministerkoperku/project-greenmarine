@@ -11,7 +11,10 @@ import java.util.Set;
  * Uniform bindings map GLSL block names to pack uniform resources independently per pass.
  */
 public record PackPass(String name, Stage stage, String fragment, String fallback,
-                       Requirement requires, Quality minQuality, float scale, String spirv, Format format, boolean history, Map<String,String> inputs, boolean lightingHistory, String groups, Map<Integer,String> outputs, Map<String,String> uniforms, Phase phase, String vertex, int vertices) {
+                       Requirement requires, Quality minQuality, float scale, String spirv, Format format, boolean history, Map<String,String> inputs, boolean lightingHistory, String groups, Map<Integer,String> outputs, Map<String,String> uniforms, Phase phase, String vertex, int vertices, Map<Integer,PackBlend> blends) {
+    public PackPass(String name,Stage stage,String fragment,String fallback,Requirement requires,Quality minQuality,float scale,String spirv,Format format,boolean history,Map<String,String> inputs,boolean lightingHistory,String groups,Map<Integer,String> outputs,Map<String,String> uniforms,Phase phase,String vertex,int vertices) {
+        this(name,stage,fragment,fallback,requires,minQuality,scale,spirv,format,history,inputs,lightingHistory,groups,outputs,uniforms,phase,vertex,vertices,Map.of());
+    }
     public PackPass(String name,Stage stage,String fragment,String fallback,Requirement requires,Quality minQuality,float scale,String spirv,Format format,boolean history,Map<String,String> inputs,boolean lightingHistory,String groups,Map<Integer,String> outputs,Map<String,String> uniforms,Phase phase) {
         this(name,stage,fragment,fallback,requires,minQuality,scale,spirv,format,history,inputs,lightingHistory,groups,outputs,uniforms,phase,null,3);
     }
@@ -107,6 +110,7 @@ public record PackPass(String name, Stage stage, String fragment, String fallbac
             }
         }
         if(lightingHistory && (stage!=Stage.SCENE || !history)) throw new IllegalArgumentException("Lighting history requires scene history");
+        blends=java.util.Collections.unmodifiableMap(new java.util.TreeMap<>(blends));
         if (stage == Stage.LIGHTMAP && history) throw new IllegalArgumentException("Lightmaps cannot use scene history");
     }
 }

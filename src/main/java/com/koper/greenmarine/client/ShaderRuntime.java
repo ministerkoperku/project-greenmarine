@@ -78,10 +78,18 @@ public final class ShaderRuntime {
     public static void apply(ShaderSettings next) {
         try {
             next.save(settingsPath());
+            boolean samePackAndQuality=next.pack().equals(settings.pack()) && next.quality()==settings.quality();
             boolean rebuild=next.requiresRendererRebuild(settings);
             boolean parametersChanged=!next.parameters().equals(settings.parameters());
             settings = next;
-            if(rebuild) reset(); else if(parametersChanged) updateOverrides();
+            if(rebuild) {
+                if(samePackAndQuality && active!=null && RenderPolicy.usesShadowTargets(active.definition())) {
+                    com.koper.greenmarine.client.rt.RayWorld.reset();
+                    VoxelWorld.reset();
+                    lastNotice=null;
+                    renderContract();
+                } else reset();
+            } else if(parametersChanged) updateOverrides();
         }
         catch (java.io.IOException error) { GreenMarine.LOGGER.error("Unable to save shader settings", error); }
     }
@@ -138,8 +146,9 @@ public final class ShaderRuntime {
             }
         }
     }
-    public static void reset() {
-        com.koper.greenmarine.client.terrain.TerrainPack.release(Minecraft.getInstance());
+    public static void reset() { reset(true); }
+    private static void reset(boolean releaseTerrain) {
+        if(releaseTerrain) com.koper.greenmarine.client.terrain.TerrainPack.release(Minecraft.getInstance());
         com.koper.greenmarine.api.material.MaterialAddons.setActivePackId(settings.pack());
         if (script != null) script.close(); script = null; active = null; failureReported = false;
         expected=java.util.Set.of();LOAD.begin(settings.pack(),expected);lastNotice=null;

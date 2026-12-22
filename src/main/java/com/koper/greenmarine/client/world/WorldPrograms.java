@@ -169,7 +169,8 @@ public final class WorldPrograms {
     /** Column heights for sun shadows beyond the traced scene; only while a Solstice terrain program is active. */
     public static void tickHeightField(net.minecraft.client.Minecraft client) {
         // Not enabled(): that also requires a frame in preparation, which is never true during a client tick.
-        if(!failed && GreenMarineClient.enabled() && ShaderRuntime.active()!=null && DistantTerrain.shades(ShaderRuntime.active()))HEIGHTS.tick(client);
+        if(!failed && GreenMarineClient.enabled() && ShaderRuntime.active()!=null
+            && DistantTerrain.shades(ShaderRuntime.active()))HEIGHTS.tick(client);
     }
     public static CompiledRenderPipeline select(CompiledRenderPipeline original) {
         if(!enabled() || !(original instanceof FrontendRenderPipeline front) || OWNED.contains(original))return original;
@@ -196,10 +197,18 @@ public final class WorldPrograms {
                 var location=Identifier.fromNamespaceAndPath("greenmarine",(captureMode?"surface/":"world/")+Integer.toUnsignedString(key.hashCode()));
                 var compatibleHost=sodium?SodiumCompatibility.prepare(host):host;
                 boolean terrainAttributes=ShaderRuntime.active().definition().terrain().enabled() && program!=null && program.target()==PackProgram.Target.TERRAIN;
-                var definition=program==null?compatibleHost:captureMode?WorldPipeline.capture(compatibleHost,program,location):WorldPipeline.decorate(compatibleHost,program,location,terrainAttributes);
+                boolean vulkan=ComputeBackend.vulkan(RenderSystem.getDevice())!=null;
+                var packResources=vulkan?ShaderRuntime.active().definition().resources():null;
+                var definition=program==null?compatibleHost:captureMode?WorldPipeline.capture(compatibleHost,program,location):WorldPipeline.decorate(compatibleHost,program,location,terrainAttributes,packResources);
                 var mapping=MRT.pass() && !captureMode?MRT.mapping(program,compatibleHost.getColorTargetStates().size()):Map.<Integer,Integer>of();
-                if(MRT.pass() && !captureMode)definition=WorldPipeline.attachments(definition,location,MRT.formats(),mapping);
-                if(terrainAttributes)RasterStorage.declare(location.toString(),Map.of("MarineTerrainVertices",RasterStorage.Kind.BUFFER,"MarineTerrainDraws",RasterStorage.Kind.BUFFER));
+                if(MRT.pass() && !captureMode)definition=WorldPipeline.attachments(definition,location,MRT.formats(),mapping,program==null?Map.of():program.blends());
+                var storage=new LinkedHashMap<String,RasterStorage.Kind>();
+                if(terrainAttributes) {storage.put("MarineTerrainVertices",RasterStorage.Kind.BUFFER);if(!WorldPipeline.indirect(compatibleHost))storage.put("MarineTerrainDraws",RasterStorage.Kind.BUFFER);}
+                if(vulkan && program!=null && !captureMode) {
+                    for(var name:packResources.buffers().keySet()) storage.put(name,RasterStorage.Kind.BUFFER);
+                    for(var name:packResources.images().keySet()) storage.put(name,RasterStorage.Kind.IMAGE);
+                }
+                if(!storage.isEmpty())RasterStorage.declare(location.toString(),storage);
                 try(var source=new WorldShaders(ShaderRuntime.active(),sodium,program,mapping,definition)) {
                     if(source.graphicsProgram()!=null)GraphicsStageFeatures.require(ComputeBackend.vulkan(RenderSystem.getDevice()),source.graphicsProgram());
                     var compiled=RenderSystem.getDevice().compilePipeline(definition,source,Runnable::run).join().finishCompile();
@@ -241,14 +250,24 @@ public final class WorldPrograms {
         pass.setUniform("MarineSurfaceNormalDepth",!captureMode && surfaceReady?MATERIALS.normal():RayWorld.normals(),nearest);
         pass.setUniform("MarineSurfaceAlbedo",!captureMode && surfaceReady?MATERIALS.albedo():RayWorld.albedo(),nearest);
         pass.setUniform("RaySurfaceLighting",RayWorld.surfaceLighting(),linear);pass.setUniform("RayReflection",RayWorld.reflections(),linear);pass.setUniform("RaySurfaceExtra",RayWorld.surfaceExtra(),linear);
-        var program=BINDINGS.get(pipeline);
+        bindInputs(pass,BINDINGS.get(pipeline));
+    }
+    /** Pack-declared samplers, uniform blocks and storage, shared by every raster program of the pack. */
+    static void bindInputs(RenderPass pass,PackProgram program) {
         for(var input:program.inputs().entrySet()) {
             var texture=PackRenderer.worldInput(input.getValue());
             boolean integer=switch(texture.texture().getFormat().componentType()) {case UINT_8,SINT_8,UINT_16,SINT_16,UINT_32,SINT_32->true;default->false;};
-            pass.setUniform(input.getKey(),texture,integer || PackDepthSource.named(input.getValue())!=null?nearest:linear);
+            var texSpec=PackCompute.textureSpec(input.getValue());
+            boolean nearestFilter=texSpec!=null?!texSpec.linear():(integer || PackDepthSource.named(input.getValue())!=null || PackShadowSource.named(input.getValue())!=null);
+            var filter=nearestFilter?FilterMode.NEAREST:FilterMode.LINEAR;
+            var sampler=(texSpec!=null && texSpec.repeat())?RenderSystem.getSamplerCache().getRepeat(filter):RenderSystem.getSamplerCache().getClampToEdge(filter);
+            pass.setUniform(input.getKey(),texture,sampler);
         }
         program.uniforms().forEach((binding,resource)->pass.setUniform(binding,PackRenderer.worldUniform(resource)));
+        PackCompute.bindRaster(pass);
     }
+    static GpuTextureView pbrSpecular(CommandEncoder encoder) {return PBR.specular(encoder);}
+    static GpuTextureView pbrNormal(CommandEncoder encoder) {return PBR.normal(encoder);}
     public static void drawn(CompiledRenderPipeline pipeline) {if(!captureMode && enabled() && BINDINGS.containsKey(pipeline)) {draws++;pendingDraw=true;}}
     public static void submitted() {
         if(!pendingDraw)return;pendingDraw=false;ShaderRuntime.submittedWorld();

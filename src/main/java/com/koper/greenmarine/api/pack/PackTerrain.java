@@ -6,6 +6,8 @@ import java.util.*;
 /** Ordered, immutable vanilla block-state material rules for captured Iris terrain. */
 public final class PackTerrain {
     public static final Set<String> PIPELINES=Set.of("minecraft:pipeline/solid_terrain","minecraft:pipeline/cutout_terrain","minecraft:pipeline/translucent_terrain");
+    /** Indirect draws: the section comes from instance attributes, records from a mirror of the host vertex heap. */
+    public static final Set<String> INDIRECT_PIPELINES=Set.of("minecraft:pipeline/solid_terrain_multidraw","minecraft:pipeline/cutout_terrain_multidraw","minecraft:pipeline/translucent_terrain_multidraw");
     public static final PackTerrain NONE=new PackTerrain(false,Map.of());
     public record Rule(String block,Map<String,String> properties,int id) {
         public Rule {properties=Map.copyOf(properties);}
@@ -13,12 +15,13 @@ public final class PackTerrain {
             return properties.entrySet().stream().allMatch(e->e.getValue().equals(state.get(e.getKey())));
         }
     }
-    private final boolean enabled;
+    private final boolean enabled,indirect;
     private final Map<String,Integer> blocks;
     private final Map<String,List<Rule>> byBlock;
-    public PackTerrain(boolean enabled,Map<String,Integer> blocks) {
-        if(blocks.size()>16384 || !enabled&&!blocks.isEmpty())throw invalid("Invalid terrain mapping count/profile");
-        this.enabled=enabled;this.blocks=Collections.unmodifiableMap(new LinkedHashMap<>(blocks));
+    public PackTerrain(boolean enabled,Map<String,Integer> blocks) {this(enabled,false,blocks);}
+    public PackTerrain(boolean enabled,boolean indirect,Map<String,Integer> blocks) {
+        if(blocks.size()>65536 || !enabled&&!blocks.isEmpty())throw invalid("Invalid terrain mapping count/profile");
+        this.enabled=enabled;this.indirect=indirect;this.blocks=Collections.unmodifiableMap(new LinkedHashMap<>(blocks));
         var index=new LinkedHashMap<String,List<Rule>>();
         this.blocks.forEach((selector,id)->{
             if(id==null)throw invalid("Null material ID");
@@ -28,7 +31,10 @@ public final class PackTerrain {
         byBlock=Map.copyOf(snapshot);
     }
     public boolean enabled(){return enabled;}
+    public boolean indirect(){return indirect;}
+    public Set<String> pipelines(){return indirect?INDIRECT_PIPELINES:PIPELINES;}
     public Map<String,Integer> blocks(){return blocks;}
+    public boolean hasBlock(String block){return byBlock.containsKey(block);}
     public int materialId(String block,Map<String,String> properties) {
         for(var rule:byBlock.getOrDefault(block,List.of()))if(rule.matches(properties))return rule.id();
         return -1;
@@ -49,7 +55,7 @@ public final class PackTerrain {
     }
     public static PackTerrain parse(JsonObject object) {
         if(object==null)return NONE;
-        for(String key:object.keySet())if(!Set.of("profile","blocks").contains(key))throw invalid("Unknown terrain key: "+key);
+        for(String key:object.keySet())if(!Set.of("profile","blocks","draws").contains(key))throw invalid("Unknown terrain key: "+key);
         var profile=object.get("profile");
         if(profile==null || !profile.isJsonPrimitive() || !profile.getAsJsonPrimitive().isString()
             || !profile.getAsString().equals("iris_separate_ao"))throw invalid("Unknown terrain profile");
@@ -62,7 +68,9 @@ public final class PackTerrain {
                 blocks.put(entry.getKey(),value.getAsBigDecimal().intValueExact());
             }catch(ArithmeticException failure){throw invalid("Material ID outside signed 32-bit integer range");}
         }
-        return new PackTerrain(true,blocks);
+        String draws=object.has("draws")?object.get("draws").getAsString():"separate";
+        if(!draws.equals("separate") && !draws.equals("indirect"))throw invalid("Unknown draws mode: "+draws);
+        return new PackTerrain(true,draws.equals("indirect"),blocks);
     }
     private static IllegalArgumentException invalid(String message){return new IllegalArgumentException("Pack terrain: "+message);}
 }

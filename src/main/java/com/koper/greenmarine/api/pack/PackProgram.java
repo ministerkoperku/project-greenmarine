@@ -4,7 +4,10 @@ import java.util.*;
 import com.koper.greenmarine.api.render.GraphicsStage;
 
 /** Replaces a vanilla world shader family while preserving its host drawing state. */
-public record PackProgram(Target target, String vertex, String fragment, boolean worldRays, String surface, boolean surfaceOnly, boolean voxelShadows, boolean surfaceBeforeTerrain, Map<Integer,String> outputs, Map<String,String> inputs, Map<String,String> uniforms, Set<String> pipelines, Map<GraphicsStage,String> stages, int patchVertices) {
+public record PackProgram(Target target, String vertex, String fragment, boolean worldRays, String surface, boolean surfaceOnly, boolean voxelShadows, boolean surfaceBeforeTerrain, Map<Integer,String> outputs, Map<String,String> inputs, Map<String,String> uniforms, Set<String> pipelines, Map<GraphicsStage,String> stages, int patchVertices, Map<Integer,PackBlend> blends) {
+    public PackProgram(Target target,String vertex,String fragment,boolean worldRays,String surface,boolean surfaceOnly,boolean voxelShadows,boolean surfaceBeforeTerrain,Map<Integer,String> outputs,Map<String,String> inputs,Map<String,String> uniforms,Set<String> pipelines,Map<GraphicsStage,String> stages,int patchVertices) {
+        this(target,vertex,fragment,worldRays,surface,surfaceOnly,voxelShadows,surfaceBeforeTerrain,outputs,inputs,uniforms,pipelines,stages,patchVertices,Map.of());
+    }
     public PackProgram(Target target,String vertex,String fragment,boolean worldRays,String surface,boolean surfaceOnly,boolean voxelShadows,boolean surfaceBeforeTerrain,Map<Integer,String> outputs,Map<String,String> inputs,Map<String,String> uniforms,Set<String> pipelines) {
         this(target,vertex,fragment,worldRays,surface,surfaceOnly,voxelShadows,surfaceBeforeTerrain,outputs,inputs,uniforms,pipelines,Map.of(),0);
     }
@@ -21,7 +24,7 @@ public record PackProgram(Target target, String vertex, String fragment, boolean
     public PackProgram(Target target,String vertex,String fragment,boolean worldRays,String surface,boolean surfaceOnly) {this(target,vertex,fragment,worldRays,surface,surfaceOnly,false);}
     public PackProgram(Target target,String vertex,String fragment,boolean worldRays) {this(target,vertex,fragment,worldRays,null,false);}
     public PackProgram(Target target,String vertex,String fragment,boolean worldRays,String surface) {this(target,vertex,fragment,worldRays,surface,false);}
-    public enum Target { TERRAIN, BLOCK, ENTITY, SKY, CLOUDS, WEATHER, PARTICLES, BACKGROUND }
+    public enum Target { TERRAIN, BLOCK, ENTITY, SKY, CLOUDS, WEATHER, PARTICLES, BACKGROUND, SHADOW }
     static boolean defaultSurfaceBeforeTerrain(String fragment,String surface) {
         return "greenmarine:core/solstice_terrain".equals(fragment) && "greenmarine:core/solstice_surface".equals(surface);
     }
@@ -41,6 +44,7 @@ public record PackProgram(Target target, String vertex, String fragment, boolean
         outputs=Collections.unmodifiableMap(new TreeMap<>(outputs));
         inputs=Collections.unmodifiableMap(new LinkedHashMap<>(inputs));
         uniforms=Collections.unmodifiableMap(new LinkedHashMap<>(uniforms));
+        blends=Collections.unmodifiableMap(new TreeMap<>(blends==null?Map.of():blends));
         if(outputs.size()>32 || inputs.size()>32 || uniforms.size()>64)throw new IllegalArgumentException("World program binding limit exceeded");
         var names=new HashSet<String>();
         for(int location=0;location<outputs.size();location++) {

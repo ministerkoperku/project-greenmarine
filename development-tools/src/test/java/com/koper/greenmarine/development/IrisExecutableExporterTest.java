@@ -66,14 +66,14 @@ class IrisExecutableExporterTest {
         }
     }
     @Test void unknownHostInputKeepsAllProgramsAsExplicitCandidates() throws Exception {
-        var report=IrisImporter.convert(pack("composite2","uniform mat4 shadowModelView;"),temp.resolve("blocked"));
+        var report=IrisImporter.convert(pack("composite2","uniform mat4 unknownHostMatrix;"),temp.resolve("blocked"));
         assertFalse(report.runnable());
-        assertTrue(String.join("\n",report.diagnostics()).contains("shadowModelView"));
+        assertTrue(String.join("\n",report.diagnostics()).contains("unknownHostMatrix"));
         assertTrue(Files.isRegularFile(report.destination().resolve("conversion/native/root.json")));
         assertFalse(Files.exists(report.destination().resolve("assets/iris_imported/greenmarine/packs")));
     }
     @Test void unsupportedRenderStateCannotBeSilentlyDroppedByAutomaticPublication() throws Exception {
-        var source=pack("composite3","");Files.writeString(source.resolve("shaders/shaders.properties"),"blend.composite3=SRC_ALPHA ONE_MINUS_SRC_ALPHA ONE ZERO\n");
+        var source=pack("composite3","");Files.writeString(source.resolve("shaders/shaders.properties"),"blend.composite3=INVALID_FACTOR ZERO\n");
         var report=IrisImporter.convert(source,temp.resolve("unsupported-blend"));
         assertFalse(report.runnable());
         assertTrue(String.join("\n",report.diagnostics()).contains("blend.composite3"));
@@ -111,9 +111,9 @@ class IrisExecutableExporterTest {
         assertEquals(-7,definition.terrain().materialId("minecraft:water",java.util.Map.of("level","0")));
         assertEquals(-1,definition.terrain().materialId("minecraft:water",java.util.Map.of("level","3")));
         assertEquals(3,definition.programs().size());
-        var solid=definition.worldProgram(PackProgram.Target.TERRAIN,net.minecraft.client.renderer.RenderPipelines.SOLID_TERRAIN.getLocation().toString());
-        var cutout=definition.worldProgram(PackProgram.Target.TERRAIN,net.minecraft.client.renderer.RenderPipelines.CUTOUT_TERRAIN.getLocation().toString());
-        var water=definition.worldProgram(PackProgram.Target.TERRAIN,net.minecraft.client.renderer.RenderPipelines.TRANSLUCENT_TERRAIN.getLocation().toString());
+        var solid=definition.worldProgram(PackProgram.Target.TERRAIN,net.minecraft.client.renderer.RenderPipelines.SOLID_TERRAIN_MULTIDRAW.getLocation().toString());
+        var cutout=definition.worldProgram(PackProgram.Target.TERRAIN,net.minecraft.client.renderer.RenderPipelines.CUTOUT_TERRAIN_MULTIDRAW.getLocation().toString());
+        var water=definition.worldProgram(PackProgram.Target.TERRAIN,net.minecraft.client.renderer.RenderPipelines.TRANSLUCENT_TERRAIN_MULTIDRAW.getLocation().toString());
         assertNotNull(solid);assertNotNull(cutout);assertNotNull(water);
         assertNotEquals(solid.fragment(),cutout.fragment());assertNotEquals(solid.fragment(),water.fragment());
         assertNull(definition.worldProgram(PackProgram.Target.TERRAIN,"sodium:terrain_solid"));
@@ -127,15 +127,14 @@ class IrisExecutableExporterTest {
         }),catalog.error());
     }
 
-    @Test void implicitNonterrainFallbacksCannotBePublishedAsTerrainOnlyConversion() throws Exception {
+    @Test void implicitNonterrainFallbacksRouteToWorldFamilies() throws Exception {
         for(String name:new String[]{"gbuffers_terrain","gbuffers_textured_lit","gbuffers_basic"}) {
             var source=pack("composite","");
             Files.writeString(source.resolve("shaders/block.properties"),"");
             Files.writeString(source.resolve("shaders/"+name+".vsh"),"#version 120\nvoid main(){gl_Position=ftransform();}");
             Files.writeString(source.resolve("shaders/"+name+".fsh"),"#version 120\nvoid main(){gl_FragColor=vec4(1.);}");
-            var report=IrisImporter.convert(source,temp.resolve("unsupported-fallback-"+name));
-            assertFalse(report.runnable());
-            assertTrue(String.join("\n",report.diagnostics()).contains("HOST_GEOMETRY_REQUEST"),String.join("\n",report.diagnostics()));
+            var report=IrisImporter.convert(source,temp.resolve("family-fallback-"+name));
+            assertTrue(report.runnable(),String.join("\n",report.diagnostics()));
             Files.delete(source.resolve("shaders/"+name+".vsh"));Files.delete(source.resolve("shaders/"+name+".fsh"));
         }
     }
@@ -167,11 +166,11 @@ class IrisExecutableExporterTest {
 
     @Test void unsupportedGeometryAndMaterialDirectivesRemainBlocking() throws Exception {
         var source=pack("composite","");
-        Files.writeString(source.resolve("shaders/block.properties"),"layer.translucent=stone\n");
+        Files.writeString(source.resolve("shaders/block.properties"),"unsupportedDirective=stone\n");
         Files.writeString(source.resolve("shaders/gbuffers_terrain.vsh"),"#version 120\nvoid main(){gl_Position=ftransform();}");
         Files.writeString(source.resolve("shaders/gbuffers_terrain.fsh"),"#version 120\nvoid main(){gl_FragColor=vec4(1.);}");
         var report=IrisImporter.convert(source,temp.resolve("unsupported-material-layer"));
-        assertFalse(report.runnable());assertTrue(String.join("\n",report.diagnostics()).contains("layer.translucent"));
+        assertFalse(report.runnable());assertTrue(String.join("\n",report.diagnostics()).contains("unsupportedDirective"));
     }
     @Test void incompatibleWorldInputPrimitivesCannotPublishATriangularHostProgram() throws Exception {
         for(String primitive:new String[]{"points","lines","triangles_adjacency"}) {

@@ -10,10 +10,11 @@ import java.util.function.Function;
 public final class PackCatalog {
     private static final int MAX_INCLUDES = 512;
     private static final java.util.regex.Pattern INCLUDE = java.util.regex.Pattern.compile("(?m)^\\s*#include\\s*[<\"]([^>\"]+)[>\"]");
-    public record LoadedPack(ShaderPack definition, String script, Map<String, String> sources,Map<String,ShaderBinary> binaries,List<MaterialAddons.Source> materialAddons) {
-        public LoadedPack { sources = Map.copyOf(sources); binaries=Map.copyOf(binaries); materialAddons=List.copyOf(materialAddons); }
-        public LoadedPack(ShaderPack definition,String script,Map<String,String> sources,Map<String,ShaderBinary> binaries) { this(definition,script,sources,binaries,List.of()); }
-        public LoadedPack(ShaderPack definition,String script,Map<String,String> sources) { this(definition,script,sources,Map.of()); }
+    public record LoadedPack(ShaderPack definition, String script, Map<String, String> sources,Map<String,ShaderBinary> binaries,List<MaterialAddons.Source> materialAddons,Map<String,byte[]> textures) {
+        public LoadedPack { sources = Map.copyOf(sources); binaries=Map.copyOf(binaries); materialAddons=List.copyOf(materialAddons); textures=Map.copyOf(textures); }
+        public LoadedPack(ShaderPack definition,String script,Map<String,String> sources,Map<String,ShaderBinary> binaries,List<MaterialAddons.Source> materialAddons) { this(definition,script,sources,binaries,materialAddons,Map.of()); }
+        public LoadedPack(ShaderPack definition,String script,Map<String,String> sources,Map<String,ShaderBinary> binaries) { this(definition,script,sources,binaries,List.of(),Map.of()); }
+        public LoadedPack(ShaderPack definition,String script,Map<String,String> sources) { this(definition,script,sources,Map.of(),List.of(),Map.of()); }
     }
     private Map<String, LoadedPack> snapshot = Map.of();
     private final Map<String,LoadedPack> registered=new LinkedHashMap<>();
@@ -40,7 +41,7 @@ public final class PackCatalog {
                 var cache = new HashMap<String, String>();
                 Function<String, String> resources = id -> cache.computeIfAbsent(id, input.resources());
                 var binaryResources = input.binaries();
-                if (source.length() > 65_536) throw new IllegalArgumentException("Pack manifest exceeds 64 KiB");
+                if (source.length() > 4 * 1024 * 1024) throw new IllegalArgumentException("Pack manifest exceeds 4 MiB");
                 var pack = ShaderPack.parse(JsonParser.parseString(source).getAsJsonObject());
                 var shaders = new LinkedHashMap<String, String>();
                 var binaries=new LinkedHashMap<String,ShaderBinary>();
@@ -57,7 +58,9 @@ public final class PackCatalog {
                         if(binaries.putIfAbsent(pass.fragment(),binary)!=null) throw new IllegalArgumentException("Duplicate SPIR-V fragment mapping");
                     }
                 }
-                for(var program:pack.programs()) {
+                var programs=new ArrayList<>(pack.programs());
+                if(pack.shadow()!=null)programs.addAll(pack.shadow().programs());
+                for(var program:programs) {
                     shaders.put(program.fragment(),require(resources,shaderResource(program.fragment()),262_144));
                     if(program.surface()!=null) shaders.put(program.surface(),require(resources,shaderResource(program.surface()),262_144));
                     if(program.vertex()!=null) shaders.put("vertex|"+program.vertex(),require(resources,
@@ -70,7 +73,14 @@ public final class PackCatalog {
                 shaders.putAll(includes);
                 String script = pack.script() == null ? "function update(frame) end" : require(resources, pack.script(), 65_536);
                 try (var validation = new PackScript(pack, script, new LightRegistry())) { /* Validate compilation and initialization before publishing. */ }
-                if (staging.putIfAbsent(pack.id(), new LoadedPack(pack, script, shaders,binaries,materialAddons(input,pack,resources))) != null) {
+                var customTextures=new LinkedHashMap<String,byte[]>();
+                for(var entry:pack.resources().textures().entrySet()) {
+                    byte[] data=binaryResources.apply(entry.getValue().resource());
+                    if(data==null || data.length==0)throw new IllegalArgumentException("Missing custom texture resource: "+entry.getValue().resource());
+                    if(data.length>32*1024*1024)throw new IllegalArgumentException("Custom texture exceeds 32 MiB: "+entry.getValue().resource());
+                    customTextures.put(entry.getKey(),data);
+                }
+                if (staging.putIfAbsent(pack.id(), new LoadedPack(pack, script, shaders,binaries,materialAddons(input,pack,resources),customTextures)) != null) {
                     throw new IllegalArgumentException("Duplicate shaderpack: " + pack.id());
                 }
             }

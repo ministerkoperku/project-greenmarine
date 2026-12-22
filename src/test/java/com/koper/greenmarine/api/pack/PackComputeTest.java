@@ -102,7 +102,7 @@ class PackComputeTest {
             // groups on a scene pass
             MANIFEST.replace("\"fragment\":\"demo:core/grade\"", "\"fragment\":\"demo:core/grade\",\"groups\":\"screen\""),
             // unknown resource kind
-            MANIFEST.replace("\"buffers\":{", "\"textures\":{},\"buffers\":{")))
+            MANIFEST.replace("\"buffers\":{", "\"unknownKind\":{},\"buffers\":{")))
             assertThrows(IllegalArgumentException.class, () -> parse(bad), bad);
     }
 

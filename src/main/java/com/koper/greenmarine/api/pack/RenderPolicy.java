@@ -6,9 +6,16 @@ public final class RenderPolicy {
     public record RaySelection(RayMode effective, String reason) {}
     public record ResolvedPass(PackPass definition, String fragment, boolean fallback) {}
     private RenderPolicy() {}
+    public static boolean usesShadowTargets(ShaderPack pack) {
+        if(pack==null)return false;
+        for(var pass:pack.passes())for(var src:pass.inputs().values())if(PackShadowSource.named(src)!=null)return true;
+        for(var prog:pack.programs())for(var src:prog.inputs().values())if(PackShadowSource.named(src)!=null)return true;
+        return false;
+    }
     public static RaySelection rays(RayMode requested, Quality quality, RenderCapabilities caps, ShaderPack pack) {
         boolean usesHardware=pack!=null && (pack.passes().stream().anyMatch(pass->pass.requires()==PackPass.Requirement.HARDWARE_RT)
-            || pack.programs().stream().anyMatch(PackProgram::worldRays));
+            || pack.programs().stream().anyMatch(PackProgram::worldRays)
+            || usesShadowTargets(pack));
         if(usesHardware) {
             var selected=rays(requested,quality,caps);
             boolean worldOnly=!pack.programs().isEmpty() && pack.programs().stream().noneMatch(PackProgram::voxelShadows)

@@ -127,6 +127,7 @@ public final class RuntimeProbe implements ClientModInitializer {
         if(Boolean.getBoolean("greenmarine.probe.hardware_rt")) { HardwareRtProbe.tick(client,OUTPUT); return; }
         if(Boolean.getBoolean("greenmarine.probe.graphics_stages")) { GraphicsStagesProbe.tick(client,OUTPUT); return; }
         if(Boolean.getBoolean("greenmarine.probe.automatic_import")) { AutomaticImportProbe.tick(client,OUTPUT); return; }
+        if(Boolean.getBoolean("greenmarine.probe.imported_visual")) { ImportedVisualProbe.tick(client,OUTPUT); return; }
         if(Boolean.getBoolean("greenmarine.probe.automatic_terrain")) { AutomaticTerrainProbe.tick(client,OUTPUT); return; }
         if(Boolean.getBoolean("greenmarine.probe.terrain_attributes")) { TerrainAttributesProbe.tick(client,OUTPUT); return; }
         if(Boolean.getBoolean("greenmarine.probe.volume")) { VolumeProbe.tick(client,OUTPUT); return; }

@@ -138,7 +138,10 @@ public final class SectionSceneCache {
             }
             if(required>triangleBudget)throw new IllegalArgumentException("Retained world triangle budget exceeded");
         }
-        cachedTriangles=required;entry.mesh=mesh;entry.dirty=false;entry.urgent=false;pending--;rebuilt++;revision++;return true;
+        boolean changed=entry.mesh==null || !entry.mesh.sameContent(mesh);
+        cachedTriangles=required;entry.mesh=mesh;entry.dirty=false;entry.urgent=false;pending--;rebuilt++;
+        if(changed)revision++;
+        return true;
     }
     private static int triangles(TriangleScene mesh) {return mesh==null?0:mesh.triangles();}
     public void invalidateBlock(int x,int y,int z) {

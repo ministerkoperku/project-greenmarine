@@ -11,19 +11,24 @@ import java.util.*;
 /** Owns manifest capture activation; explicit Java capture users retain their existing lifecycle. */
 public final class TerrainPack {
     private static boolean active;
+    private static PackTerrain activeTerrain;
     private TerrainPack() {}
     public static void activate(PackTerrain terrain,Minecraft client) {
         if(!terrain.enabled())return;
+        if(active && terrain.equals(activeTerrain))return;
         validateHost(client);
         if(net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("sodium"))
             throw new IllegalArgumentException("This converted pack requires vanilla terrain capture; the Sodium capture adapter is unavailable");
         var mapping=TerrainCapture.MappingSnapshot.capture(state->{
+            String blockId=BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString();
+            if(!terrain.hasBlock(blockId))return -1;
             var properties=new HashMap<String,String>();
             for(var property:state.getProperties())properties.put(property.getName(),value(state,property));
-            return terrain.materialId(BuiltInRegistries.BLOCK.getKey(state.getBlock()).toString(),properties);
+            return terrain.materialId(blockId,properties);
         });
         TerrainCapture.configure(mapping,TerrainCapture.Profile.IRIS_SEPARATE_AO);
-        TerrainDrawBindings.configure(true);active=true;
+        if(terrain.indirect())TerrainMirror.configure(true);else TerrainDrawBindings.configure(true);
+        active=true;activeTerrain=terrain;
         rebuild(client);
     }
     public static void validateHost(Minecraft client) {
@@ -34,7 +39,7 @@ public final class TerrainPack {
     }
     public static void release(Minecraft client) {
         if(!active){TerrainCapture.invalidate();return;}
-        active=false;TerrainDrawBindings.configure(false);
+        active=false;activeTerrain=null;TerrainDrawBindings.configure(false);TerrainMirror.configure(false);
         TerrainCapture.configure(TerrainCapture.MappingSnapshot.unmapped(),TerrainCapture.Profile.DISABLED);
         rebuild(client);
     }

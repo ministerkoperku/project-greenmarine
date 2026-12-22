@@ -33,7 +33,7 @@ public final class TerrainSidecars {
     }
     /** Drained on the render thread; configure can be called from a pack loader thread. */
     static void retire(TerrainSidecarData data){RETIRED.add(data);}
-    public static void collectRetired(){TerrainDrawBindings.collectRetired();synchronized(UPLOADED){
+    public static void collectRetired(){TerrainDrawBindings.collectRetired();TerrainMirror.collect();synchronized(UPLOADED){
         for(var data:UPLOADED)if(!data.current())data.close();
         TerrainSidecarData data;while((data=RETIRED.poll())!=null){data.releaseGpu();UPLOADED.remove(data);}
     }}

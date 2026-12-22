@@ -88,20 +88,16 @@ class ExternalPacksTest {
     }
 
     @Test void zipAssetBudgetsApplyToInflatedBytesPerContainerAndAcrossScan() throws Exception {
-        sizedZip("a.zip",32*1024*1024);
+        sizedZip("a.zip",128*1024*1024);
         assertEquals(1,ExternalPacks.scan(root,id -> null,id -> null).size());
-        sizedZip("b.zip",32*1024*1024);
-        sizedZip("c.zip",32*1024*1024);
-        sizedZip("d.zip",32*1024*1024);
-        assertEquals(4,ExternalPacks.scan(root,id -> null,id -> null).size());
+        sizedZip("b.zip",128*1024*1024);
+        assertEquals(2,ExternalPacks.scan(root,id -> null,id -> null).size());
         zip("e.zip","assets/demo/greenmarine/packs/main.json",MANIFEST);
         var scanError=assertThrows(IllegalArgumentException.class,() -> ExternalPacks.scan(root,id -> null,id -> null));
         assertTrue(scanError.getMessage().contains("scan"),scanError.getMessage());
         Files.delete(root.resolve("e.zip"));
         Files.delete(root.resolve("b.zip"));
-        Files.delete(root.resolve("c.zip"));
-        Files.delete(root.resolve("d.zip"));
-        sizedZip("overflow.zip",32*1024*1024+1);
+        sizedZip("overflow.zip",128*1024*1024+1);
         var packError=assertThrows(IllegalArgumentException.class,() -> ExternalPacks.scan(root,id -> null,id -> null));
         assertTrue(packError.getMessage().contains("Pack snapshot"),packError.getMessage());
     }

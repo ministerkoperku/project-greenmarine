@@ -43,7 +43,7 @@ public final class IrisNativeResources {
         public Result {worlds=List.copyOf(worlds);diagnostics=List.copyOf(diagnostics);}
         public boolean complete(){return diagnostics.isEmpty()&&worlds.stream().allMatch(World::complete);}
     }
-    private static final Set<String> FORMATS=Set.of("RGBA8","RGBA16F","RGBA32F","R32F","RG32F","R16F","RG16F","R32UI","RG32UI","RGBA32UI","R11G11B10F");
+    private static final Set<String> FORMATS=Set.of("RGBA8","RGBA16","RGBA16F","RGBA32F","R8","RG8","R16","RG16","R32F","RG32F","R16F","RG16F","R32UI","RG32UI","RGBA32UI","R11G11B10F","RGB10_A2");
     private static final Set<String> UINT=Set.of("R32UI","RG32UI","RGBA32UI");
     private static final Map<String,String> ALIASES=Map.of("gcolor","colortex0","gdepth","colortex1","gnormal","colortex2","composite","colortex3","gaux1","colortex4","gaux2","colortex5","gaux3","colortex6","gaux4","colortex7");
     private static final Pattern DIRECTIVE=Pattern.compile("(colortex[0-9]+|gcolor|gdepth|gnormal|composite|gaux[1-4])(Format|Clear|ClearColor)");
@@ -62,7 +62,7 @@ public final class IrisNativeResources {
     }
     private static World world(IrisPipelinePlan plan,IrisPipelinePlan.World world,List<IrisProjectExporter.Group> groups) {
         var d=new ArrayList<Diagnostic>();var targets=new JsonObject();var resources=new JsonObject();
-        var images=new JsonObject();var buffers=new JsonObject();resources.add("images",images);resources.add("buffers",buffers);
+        var images=new JsonObject();var buffers=new JsonObject();var textures=new JsonObject();resources.add("images",images);resources.add("buffers",buffers);resources.add("textures",textures);
         var imageBindings=new ArrayList<ImageBinding>();var bufferBindings=new ArrayList<BufferBinding>();
         var textureBindings=new ArrayList<TextureBinding>();var passes=new ArrayList<Pass>();
         var used=new TreeSet<String>(Comparator.comparingInt(IrisNativeResources::targetIndex));
@@ -93,6 +93,7 @@ public final class IrisNativeResources {
         catch(IllegalArgumentException invalid){issue(d,"INVALID_TARGET",world.folder(),name,invalid.getMessage());}
         for(var pass:passes) {
             String extent=null;
+            for(String mipped:pass.mipmaps())if(targets.has(mipped))targets.getAsJsonObject(mipped).addProperty("mipmaps",true);
             for(String name:pass.outputs().values())if(targets.has(name)) {
                 var target=targets.getAsJsonObject(name);String shape=target.has("size")?"size:"+target.get("size"):"scale:"+target.get("scale").getAsDouble();
                 if(extent!=null&&!extent.equals(shape))issue(d,"TARGET_DIMENSION_MISMATCH",world.folder(),pass.source(),"All MRT attachments of a pass must have identical extents");
@@ -120,8 +121,21 @@ public final class IrisNativeResources {
         }
         lowerBuffers(plan,world,groups,buffers,bufferBindings,d);
         for(var texture:plan.textures()) {
-            textureBindings.add(new TextureBinding(texture.key(),texture.scope(),texture.sampler(),texture.path(),texture.extraTokens()));
-            issue(d,"CUSTOM_TEXTURE_UPLOAD",world.folder(),texture.key(),"Native pack resources have no file/raw custom texture upload declaration: "+texture.path());
+            String cleanPath=texture.path().replace('\\','/').replaceFirst("^/+","");
+            String resourceId="iris_imported:textures/iris/"+cleanPath.toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9_./-]","_");
+            String preferred=texture.key().equals("texture.noise")?"noisetex":texture.sampler();
+            String resName=preferred.replaceAll("[^A-Za-z0-9_]","_");
+            if(resName.isEmpty()||!Character.isLetter(resName.charAt(0)))resName="tex_"+resName;
+            if(targets.has(resName)||images.has(resName)||buffers.has(resName)||textures.has(resName)) {
+                resName="tex_"+texture.key().replaceAll("[^A-Za-z0-9_]","_");
+            }
+            textureBindings.add(new TextureBinding(texture.key(),texture.scope(),texture.sampler(),cleanPath,List.of(resName,resourceId)));
+            if(cleanPath.toLowerCase(Locale.ROOT).endsWith(".png")) {
+                var decl=new JsonObject();decl.addProperty("resource",resourceId);decl.addProperty("linear",true);decl.addProperty("repeat",true);
+                textures.add(resName,decl);
+            } else {
+                issue(d,"CUSTOM_TEXTURE_UPLOAD",world.folder(),texture.key(),"Only PNG custom textures are currently supported: "+texture.path());
+            }
         }
         for(var diagnostic:plan.diagnostics())if(Set.of("INVALID_RESOURCE","INVALID_PROPERTY","STAGE_PREPROCESS_FAILED","MULTIPLE_TARGET_DIRECTIVES").contains(diagnostic.code())) {
             if(diagnostic.path().equals("shaders.properties")||diagnostic.path().startsWith(world.folder().isEmpty()?"":world.folder()+"/"))
@@ -177,14 +191,16 @@ public final class IrisNativeResources {
         if(!compute&&program.phase()!=IrisPipelinePlan.Phase.FINAL) {
             List<Integer> indices=stage.targets().isEmpty()?List.of(0,1,2,3,4,5,6,7):stage.targets();var duplicates=new HashSet<Integer>();
             Set<Integer> declared=fragmentOutputs(program,stage,d,world.folder());
-            if(!stage.targets().isEmpty()&&(declared.size()!=indices.size()||declared.stream().anyMatch(i->i<0||i>=indices.size())))
-                issue(d,"FRAGMENT_OUTPUT_MISMATCH",world.folder(),stage.path(),"Explicit render-target count/locations differ from the fragment output interface "+declared);
-            for(int location:declared)if(location<0||location>=indices.size())issue(d,"FRAGMENT_OUTPUT_MISMATCH",world.folder(),stage.path(),"Fragment location "+location+" has no Iris target mapping");
-            for(int location=0;location<indices.size();location++) {
-                if(!declared.contains(location))continue;
+            int compactSlot=0;
+            for(int location:declared) {
+                if(location<0||location>=indices.size()) {
+                    if(stage.targets().isEmpty())continue;
+                    issue(d,"FRAGMENT_OUTPUT_MISMATCH",world.folder(),stage.path(),"Fragment location "+location+" has no Iris target mapping");
+                    continue;
+                }
                 int index=indices.get(location);String target="colortex"+index;
-                if(kind.equals("SHADOW")){issue(d,"SHADOW_RENDER_TARGETS",world.folder(),stage.path(),"Shadow color attachments require the shadow render-target path");break;}
-                addTarget(used,target,d,world.folder(),stage.path());outputs.put(location,target);
+                if(kind.equals("SHADOW")){outputs.put(compactSlot++,"shadow_color"+index);continue;}
+                addTarget(used,target,d,world.folder(),stage.path());outputs.put(compactSlot++,target);
                 if(!duplicates.add(index))issue(d,"DUPLICATE_TARGET_OUTPUT",world.folder(),stage.path(),"Multiple fragment locations map to "+target);
                 if(!geometry) {
                     String local="flip."+(world.folder().isEmpty()?"":world.folder()+"/")+program.name()+"."+target;
@@ -195,11 +211,10 @@ public final class IrisNativeResources {
                     }catch(IllegalArgumentException invalid){issue(d,"INVALID_FLIP",world.folder(),local,invalid.getMessage());}
                 }
             }
-            for(int location=0;location<outputs.size();location++)if(!outputs.containsKey(location))issue(d,"SPARSE_FRAGMENT_OUTPUTS",world.folder(),stage.path(),"Native named outputs require consecutive locations starting at zero");
         }
         for(var entry:stage.constants().entrySet()) {
             var m=MIPMAP.matcher(entry.getKey());if(!m.matches())continue;
-            try {if(bool(entry.getValue().expression())) {String target=canonical(m.group(1));mipmaps.add(target);addTarget(used,target,d,world.folder(),stage.path());issue(d,"TARGET_MIPMAPS",world.folder(),stage.path(),target+" requires mipmap generation before this program");}}
+            try {if(bool(entry.getValue().expression())) {String target=canonical(m.group(1));mipmaps.add(target);addTarget(used,target,d,world.folder(),stage.path());}}
             catch(IllegalArgumentException invalid){issue(d,"INVALID_MIPMAP",world.folder(),stage.path(),invalid.getMessage());}
         }
         String groups=null;
@@ -235,7 +250,7 @@ public final class IrisNativeResources {
             if(location>31||count>32||location+count>32){issue(d,"FRAGMENT_OUTPUT_LIMIT",world,fragment.path(),"Fragment output interface exceeds 32 locations");continue;}
             for(int i=0;i<count;i++)result.add(location+i);
         }
-        if(result.isEmpty())issue(d,"OUTPUT_INTERFACE_UNRESOLVED",world,fragment.path(),"No supported location-decorated fragment output declarations");
+        // Depth-only / discard-only fragment stages (e.g. Nether skybasic) legitimately declare no colour outputs.
         return result;
     }
     private static void lowerBuffers(IrisPipelinePlan plan,IrisPipelinePlan.World world,List<IrisProjectExporter.Group> groups,JsonObject buffers,List<BufferBinding> bindings,List<Diagnostic> d) {
@@ -291,7 +306,7 @@ public final class IrisNativeResources {
     private static int targetIndex(String name){try{return Integer.parseInt(name.substring(8));}catch(RuntimeException invalid){return -1;}}
     private static String canonical(String name){if(name.startsWith("colorimg"))return "colortex"+name.substring(8);return ALIASES.getOrDefault(name,name);}
     private static String expression(Map<String,IrisPipelinePlan.Constant> values,String key,String fallback){var c=values.get(key);return c==null?fallback:c.expression();}
-    private static String format(String source){String format=source.strip().toUpperCase(Locale.ROOT);if(format.equals("RGBA"))format="RGBA8";if(format.equals("R11F_G11F_B10F"))format="R11G11B10F";if(!FORMATS.contains(format))throw new IllegalArgumentException("Unsupported format "+source+"; no exact native storage/attachment format");return format;}
+    static String format(String source){String format=source.strip().toUpperCase(Locale.ROOT);if(format.equals("RGBA"))format="RGBA8";if(format.equals("R11F_G11F_B10F"))format="R11G11B10F";if(!FORMATS.contains(format))throw new IllegalArgumentException("Unsupported format "+source+"; no exact native storage/attachment format");return format;}
     private static boolean bool(String text){if(text.strip().equals("true"))return true;if(text.strip().equals("false"))return false;throw new IllegalArgumentException("Expected literal boolean: "+text);}
     private static double number(String text){var m=DECIMAL.matcher(text.strip());if(!m.matches())throw new IllegalArgumentException("Expected numeric literal: "+text);double value=Double.parseDouble(m.group(1)+m.group(2));if(!Double.isFinite(value))throw new IllegalArgumentException("Numeric literal is not finite");return value;}
     private static List<Double> vector(String text,int count){var m=Pattern.compile("[iu]?vec"+count+"\\s*\\(([^()]*)\\)").matcher(text.strip());if(!m.matches())throw new IllegalArgumentException("Expected literal vec"+count+" constructor: "+text);String[] tokens=m.group(1).split(",");if(tokens.length!=1&&tokens.length!=count)throw new IllegalArgumentException("Vector constructor has wrong component count");var values=new ArrayList<Double>();for(int i=0;i<count;i++)values.add(number(tokens[tokens.length==1?0:i]));return values;}

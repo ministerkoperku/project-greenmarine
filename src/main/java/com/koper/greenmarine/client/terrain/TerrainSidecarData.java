@@ -12,10 +12,14 @@ public final class TerrainSidecarData implements AutoCloseable {
         private final byte[] bytes,hostVertices;
         private GpuBuffer gpu,drawMetadata;
         private int hostBaseVertex;
+        // Which mirror range already holds these bytes; render thread only.
+        TerrainMirror.Mirror mirror;
+        long mirrorOffset;
         public Layer(byte[] bytes,byte[] hostVertices){this.bytes=bytes.clone();this.hostVertices=hostVertices.clone();}
         public ByteBuffer records(){return ByteBuffer.wrap(bytes).asReadOnlyBuffer().order(ByteOrder.nativeOrder());}
         /** Optional verification copy, retained only while the diagnostic flag is enabled. */
         public ByteBuffer hostVertices(){return ByteBuffer.wrap(hostVertices).asReadOnlyBuffer().order(ByteOrder.nativeOrder());}
+        byte[] rawRecords(){return bytes;}
         public int vertexCount(){return bytes.length/TerrainVertex.BYTES;}
         public GpuBuffer gpu(){return gpu;}
         public void gpu(GpuBuffer value){gpu=value;}

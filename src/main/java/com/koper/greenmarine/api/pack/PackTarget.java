@@ -4,7 +4,10 @@ import java.util.List;
 import java.util.Objects;
 
 /** An initialized pack-owned 2D colour attachment; every write preserves its preceding version. */
-public record PackTarget(PackResources.Format format,int width,int height,float scale,List<Double> clear,boolean clearEachFrame) {
+public record PackTarget(PackResources.Format format,int width,int height,float scale,List<Double> clear,boolean clearEachFrame,boolean mipmaps) {
+    public PackTarget(PackResources.Format format,int width,int height,float scale,List<Double> clear,boolean clearEachFrame) {
+        this(format,width,height,scale,clear,clearEachFrame,false);
+    }
     public PackTarget {
         Objects.requireNonNull(format);clear=List.copyOf(clear);
         boolean fixed=width>0 && height>0 && width<=16384 && height<=16384 && scale==0;

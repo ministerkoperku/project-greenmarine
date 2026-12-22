@@ -16,6 +16,12 @@ public abstract class TerrainDrawPreparationMixin {
         return TerrainDrawBindings.enabled() ? renderer.prepareChunkRenders(matrix, sorted) : renderer.prepareChunkRendersIndirect(matrix, sorted);
     }
 
+    /** The mirrored attribute ABI exists only for indirect draws, whatever the host prefers. */
+    @Redirect(method="render",at=@At(value="INVOKE",target="Lnet/minecraft/client/renderer/LevelRenderer;prepareChunkRenders(Lorg/joml/Matrix4fc;Z)Lnet/minecraft/client/renderer/chunk/ChunkSectionsToRender;"))
+    private ChunkSectionsToRender greenmarine$indirect(LevelRenderer renderer, Matrix4fc matrix, boolean sorted) {
+        return com.koper.greenmarine.client.terrain.TerrainMirror.enabled() ? renderer.prepareChunkRendersIndirect(matrix, sorted) : renderer.prepareChunkRenders(matrix, sorted);
+    }
+
     @WrapMethod(method="prepareChunkRenders")
     private ChunkSectionsToRender greenmarine$capture(Matrix4fc matrix, boolean sorted, Operation<ChunkSectionsToRender> original) {
         if (!TerrainDrawBindings.enabled()) return original.call(matrix, sorted);

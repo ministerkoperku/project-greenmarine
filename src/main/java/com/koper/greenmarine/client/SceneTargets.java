@@ -29,10 +29,11 @@ final class SceneTargets implements AutoCloseable {
                     var format=PackCompute.format(spec.format());int w=spec.width(width),h=spec.height(height);
                     int limit=device.getDeviceInfo().limits().maxTextureSizeForFormat(format);
                     if(w>limit || h>limit)throw new IllegalArgumentException("Colour target exceeds host texture limit: "+name);
+                    int mipLevels=spec.mipmaps()?1+(31-Integer.numberOfLeadingZeros(Math.max(1,Math.max(w,h)))):1;
                     var target=new Owned();owned.put(name,target);
                     for(int i=0;i<2;i++) {
                         target.textures[i]=device.createTexture("GreenMarine target "+name+" "+i,
-                            GpuTexture.USAGE_TEXTURE_BINDING|GpuTexture.USAGE_COPY_SRC|GpuTexture.USAGE_COPY_DST|GpuTexture.USAGE_RENDER_ATTACHMENT,format,w,h,1,1);
+                            GpuTexture.USAGE_TEXTURE_BINDING|GpuTexture.USAGE_COPY_SRC|GpuTexture.USAGE_COPY_DST|GpuTexture.USAGE_RENDER_ATTACHMENT,format,w,h,1,mipLevels);
                         target.views[i]=device.createTextureView(target.textures[i]);TargetClears.clear(encoder,target.textures[i],spec);
                     }
                     versions.define(name,target.views[0],target.views[1]);
@@ -62,6 +63,16 @@ final class SceneTargets implements AutoCloseable {
         return List.copyOf(result);
     }
     void publish(Map<Integer,String> outputs) {versions.commit(outputs.values());}
+    void publish(Map<Integer,String> outputs,CommandEncoder encoder) {
+        versions.commit(outputs.values());
+        if(encoder!=null)for(var name:outputs.values()) {
+            var spec=declared.get(name);
+            if(spec!=null && spec.mipmaps()) {
+                var view=versions.read(name);
+                if(view!=null)HostImages.generateMipmaps(encoder,view.texture());
+            }
+        }
+    }
     static boolean integer(GpuFormat format) {
         return switch(format.componentType()) {case UINT_8,SINT_8,UINT_16,SINT_16,UINT_32,SINT_32->true;default->false;};
     }

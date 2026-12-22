@@ -41,14 +41,19 @@ float marineShadowAlpha(Triangle t,vec2 bary,mat3 objectToWorld,vec3 sun,vec3 dx
     return clamp(mix(marineShadowAlphaMip(uv,lower,upper,first),marineShadowAlphaMip(uv,lower,upper,next),fract(lod)),0.0,1.0);
 }
 float traceSurfaceSunTransmission(vec3 pos,vec3 normal,vec3 sun,vec2 uv,float depth) {
+    // Tight near-camera bias keeps shadows flush against block corners without bright gaps,
+    // while scaling gently with distance to avoid far depth-precision self-shadowing.
+    float eyeDist=length(pos-(Camera.xyz+InverseView[3].xyz));
+    float bias=max(.018,eyeDist*.0008);
     rayQueryEXT ray;
-    rayQueryInitializeEXT(ray,World,gl_RayFlagsNoneEXT,255,pos+normal*.035,.015,sun,96.0);
+    rayQueryInitializeEXT(ray,World,gl_RayFlagsNoneEXT,255,pos+normal*bias,.004,sun,96.0);
     float transmission=1.0;bool footprintReady=false;vec3 dx=vec3(0),dy=vec3(0);
     while(rayQueryProceedEXT(ray)) {
         if(rayQueryGetIntersectionTypeEXT(ray,false)!=gl_RayQueryCandidateIntersectionTriangleEXT)continue;
         Triangle t=marineFetchTriangle(rayQueryGetIntersectionInstanceCustomIndexEXT(ray,false),rayQueryGetIntersectionPrimitiveIndexEXT(ray,false));
         float opacity=1.0-clamp(t.tint.w,0.0,1.0);
         if(opacity<=0.0)continue;
+        if(t.uv2.z<.5 && opacity>=.99) {rayQueryTerminateEXT(ray);return 0.0;}
         if(t.uv2.z>=.5 && t.uv2.z<1.5) {
             // Translucent atlas alpha (e.g. glass) is not cutout coverage. Preserve
             // its threshold and material transmission; filter only tagged cutouts.

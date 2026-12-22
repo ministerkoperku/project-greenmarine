@@ -17,7 +17,39 @@ public final class IrisCompiler {
         return compile(source, stage, name, false);
     }
 
+    private static final java.util.concurrent.ConcurrentHashMap<String, Result> SUCCESSES = new java.util.concurrent.ConcurrentHashMap<>();
+    private static final String CACHE = System.getProperty("greenmarine.iris.compileCache");
+
+    /** Identical sources recur across dimensions and passes; only clean successes are reused, so diagnostics keep their own names. */
     private static Result compile(String source, IrisStage stage, String name, boolean automatic) {
+        String key = key(source, stage, automatic);
+        var known = SUCCESSES.get(key);
+        if (known != null) return known;
+        var file = CACHE == null ? null : java.nio.file.Path.of(CACHE, key + ".spv");
+        try {
+            if (file != null && java.nio.file.Files.exists(file)) return new Result(true, "", java.nio.file.Files.readAllBytes(file));
+            var result = compileNow(source, stage, name, automatic);
+            if (result.success() && result.diagnostics().isEmpty()) {
+                if (file == null) SUCCESSES.put(key, result);
+                else {
+                    java.nio.file.Files.createDirectories(file.getParent());
+                    var partial = java.nio.file.Files.createTempFile(file.getParent(), "stage", ".tmp");
+                    java.nio.file.Files.write(partial, result.spirv());
+                    java.nio.file.Files.move(partial, file, java.nio.file.StandardCopyOption.ATOMIC_MOVE, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+                }
+            }
+            return result;
+        } catch (java.io.IOException error) { throw new java.io.UncheckedIOException(error); }
+    }
+    private static String key(String source, IrisStage stage, boolean automatic) {
+        try {
+            var digest = java.security.MessageDigest.getInstance("SHA-256");
+            digest.update((stage + "|" + automatic + "|vk1.2|").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            return java.util.HexFormat.of().formatHex(digest.digest(source.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (java.security.NoSuchAlgorithmException error) { throw new AssertionError(error); }
+    }
+
+    private static Result compileNow(String source, IrisStage stage, String name, boolean automatic) {
         long compiler = shaderc_compiler_initialize(), options = 0, result = 0;
         if (compiler == 0) return new Result(false, "Shaderc unavailable", new byte[0]);
         try {

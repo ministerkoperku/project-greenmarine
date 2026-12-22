@@ -18,6 +18,11 @@ public abstract class ClientLevelGeometryMixin {
     private void greenmarine$attachmentGeometry(int x,int y,int z,CallbackInfo ci) {RayWorld.invalidateSection(x,y,z);}
     @Inject(method="setBlocksDirty",at=@At("TAIL"))
     private void greenmarine$blockGeometry(BlockPos pos,BlockState before,BlockState after,CallbackInfo ci) {
+        if(before==after) return;
+        // Skip pure non-model updates (e.g. fluid level changes) unless light emission changed.
+        if(before.getRenderShape()!=net.minecraft.world.level.block.RenderShape.MODEL
+            && after.getRenderShape()!=net.minecraft.world.level.block.RenderShape.MODEL
+            && before.getLightEmission()==after.getLightEmission()) return;
         RayWorld.invalidateBlock(pos);
     }
     @Inject(method="onChunkLoaded",at=@At("TAIL"))

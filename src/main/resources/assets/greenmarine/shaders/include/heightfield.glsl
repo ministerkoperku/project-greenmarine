@@ -9,10 +9,12 @@ uniform sampler2D MarineHeightField;
 // Sun visibility from columns along the sun ray, starting `start` blocks out. Coarse (no overhang
 // holes), meant for occluders beyond the traced scene such as distant mountains.
 float marineHeightFieldSun(vec3 position,vec3 sun,float start) {
-    if(sun.y<=.03) return 1.0;
+    // Below the horizon the sun cannot illuminate through the terrain.
+    if(sun.y<=0.0) return 0.0;
     vec3 origin=position+vec3(SurfaceOrigin.x,Environment.x,SurfaceOrigin.z);
-    float t=max(start,1.0);
-    for(int i=0;i<48;i++) {
+    float t=max(start,2.0);
+    float visibility=1.0;
+    for(int i=0;i<64;i++) {
         vec3 p=origin+sun*t;
         if(p.y>330.0) break;
         vec2 column=floor(p.xz);
@@ -21,11 +23,16 @@ float marineHeightFieldSun(vec3 position,vec3 sun,float start) {
         int tag=int(texel.b*255.0+.5);
         if(texel.a>.5 && tag==(tile.x|(tile.y<<3))) {
             float top=texel.r*255.0+texel.g*255.0*256.0-2048.0;
-            if(top>p.y+.25) return 0.0;
+            // Smooth mountain/cliff penumbra with 1.2-block clearance to prevent coarse self-shadowing.
+            float excess=top-(p.y+1.2);
+            if(excess>0.0) {
+                visibility=min(visibility,1.0-smoothstep(0.0,2.2,excess));
+                if(visibility<.01) return 0.0;
+            }
         }
-        // ~700 blocks in 48 steps: 1-block steps near the surface, then 12% growth.
-        t+=max(1.0,t*.12);
+        // Step 1 block at a time for the first 24 steps so distant hills never alias into dashes.
+        t+=i<24?1.0:max(1.0,t*.06);
     }
-    return 1.0;
+    return visibility;
 }
 #endif

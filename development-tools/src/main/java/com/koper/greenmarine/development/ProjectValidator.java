@@ -61,7 +61,7 @@ final class ProjectValidator {
             for(String manifest:manifestFiles){
                 ShaderPack pack;
                 try{
-                    pack=ShaderPack.parse(JsonParser.parseString(resolver.file(manifest,65536)).getAsJsonObject());
+                    pack=ShaderPack.parse(JsonParser.parseString(resolver.file(manifest,4*1024*1024)).getAsJsonObject());
                     if(!ids.add(pack.id()))problems.add(new Problem(manifest,1,"Duplicate shaderpack: "+pack.id()));
                 }catch(IOException|RuntimeException error){add(problems,manifest,error);continue;}
                 for(var pass:pack.passes()){
@@ -133,11 +133,12 @@ final class ProjectValidator {
                 try{ShaderPack.requireId(name.substring(7,slash)+":"+name.substring(slash+1));}
                 catch(IllegalArgumentException error){add(problems,relative,error);return;}
                 int limit=name.endsWith(".spv")?ShaderBinary.MAX_BYTES:262144;
-                if(name.contains("/greenmarine/packs/")||name.endsWith(".lua"))limit=65536;
+                if(name.contains("/greenmarine/packs/"))limit=4*1024*1024;
+                else if(name.endsWith(".lua"))limit=65536;
                 long size=drafts.containsKey(relative)?drafts.get(relative).getBytes(StandardCharsets.UTF_8).length:Files.size(file);
                 if(size>limit){problems.add(new Problem(relative,1,"Resource exceeds "+limit+" bytes: "+name));return;}
                 bytes+=size;
-                if(bytes>8L*1024*1024){problems.add(new Problem(relative,1,"External pack snapshot exceeds 8 MiB"));return;}
+                if(bytes>32L*1024*1024){problems.add(new Problem(relative,1,"External pack snapshot exceeds 32 MiB"));return;}
             }
         }
     }

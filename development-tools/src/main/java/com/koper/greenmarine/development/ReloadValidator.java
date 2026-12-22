@@ -46,7 +46,7 @@ public final class ReloadValidator {
                 var resolver = new Resolver(pack, changes, budget);
                 for (Path manifest : discover(pack, "packs", 64)) {
                     if (++manifests > 64) throw new IOException("At most 64 shaderpack manifests are supported");
-                    String json = resolver.fileText(manifest, 65536);
+                    String json = resolver.fileText(manifest, 4 * 1024 * 1024);
                     ShaderPack definition = ShaderPack.parse(JsonParser.parseString(json).getAsJsonObject());
                     var stages = new LinkedHashMap<String,ShaderCompiler.Stage>();
                     for (var pass : definition.passes()) {

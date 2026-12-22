@@ -19,8 +19,9 @@ import java.util.*;
 
 public final class PackRenderer {
     private static final DepthSnapshots DEPTHS=new DepthSnapshots();
+    private static final ShadowTargets SHADOWS=new ShadowTargets();
     private record TargetKey(int width, int height, GpuFormat format) {}
-    private record PipelineKey(String fragment, String vertex,List<GpuFormat> formats, boolean history, boolean lightingHistory, List<String> inputs, PackResources resources,Map<String,PackUniformBlock> uniforms) {}
+    private record PipelineKey(String fragment, String vertex,List<GpuFormat> formats, boolean history, boolean lightingHistory, List<String> inputs, PackResources resources,Map<String,PackUniformBlock> uniforms,Map<Integer,PackBlend> blends) {}
     private record UniformBindings(Map<String,com.mojang.renderpearl.api.buffers.GpuBufferSlice> slices,Map<String,PackUniformBlock> definitions) {
         private static final UniformBindings NONE=new UniformBindings(Map.of(),Map.of());
     }
@@ -181,6 +182,7 @@ public final class PackRenderer {
                 throw new IllegalArgumentException("Selected worldColor pipeline has no active post-world presentation pass");
             var encoder=RenderSystem.getDevice().createCommandEncoder();
             PackCompute.prepare(ShaderRuntime.active().definition().resources(),encoder,main.width,main.height);
+            PackCompute.prepareTextures(ShaderRuntime.active(),encoder);
             PackCompute.beginFrame(encoder,frameEpoch);
             var targetDeclarations=ShaderRuntime.active().definition().targets();var requiredTargets=new HashSet<String>();
             var uniformResources=new HashSet<String>();
@@ -188,6 +190,11 @@ public final class PackRenderer {
                 var definition=selected.resolved().definition();uniformResources.addAll(definition.uniforms().values());
                 requiredTargets.addAll(definition.outputs().values());
                 for(var producer:definition.inputs().values())if(targetDeclarations.containsKey(producer))requiredTargets.add(producer);
+            }
+            var shadowPrograms=ShaderRuntime.active().definition().shadow()==null?List.<com.koper.greenmarine.api.pack.PackProgram>of():ShaderRuntime.active().definition().shadow().programs();
+            for(var program:shadowPrograms) {
+                uniformResources.addAll(program.uniforms().values());
+                for(var producer:program.inputs().values())if(targetDeclarations.containsKey(producer))requiredTargets.add(producer);
             }
             for(var program:ShaderRuntime.active().definition().programs()) {
                 requiredTargets.addAll(program.outputs().values());uniformResources.addAll(program.uniforms().values());
@@ -197,18 +204,23 @@ public final class PackRenderer {
             NAMED.ensure(targetDeclarations,requiredTargets,main.width,main.height,Minecraft.getInstance().level,encoder);
             NAMED.beginFrame(frameEpoch,encoder);
             var depthSources=EnumSet.noneOf(PackDepthSource.class);
+            var shadowSources=EnumSet.noneOf(PackShadowSource.class);
             for(var selected:schedule)for(var producer:selected.resolved().definition().inputs().values()) {
                 var source=PackDepthSource.named(producer);if(source!=null)depthSources.add(source);
+                var shadow=PackShadowSource.named(producer);if(shadow!=null)shadowSources.add(shadow);
             }
             for(var program:ShaderRuntime.active().definition().programs())for(var producer:program.inputs().values()) {
                 var source=PackDepthSource.named(producer);if(source!=null)depthSources.add(source);
+                var shadow=PackShadowSource.named(producer);if(shadow!=null)shadowSources.add(shadow);
             }
             DEPTHS.prepare(depthSources,main,encoder);
+            var shadow=ShaderRuntime.active().definition().shadow();
+            SHADOWS.prepare(shadowSources,shadow,encoder);
             var uniformSources=new HashSet<String>();
             for(var name:uniformResources)uniformSources.addAll(ShaderRuntime.active().definition().resources().uniforms().get(name).sources().values());
             // Capture/upload once; every phase uses these exact values and immutable GPU slices.
             var inputConfig=ShaderRuntime.active().definition().uniformInputs();
-            var snapshot=uniformSources.isEmpty()?null:HOST_INPUTS.capture(renderer,PROJECTION,ShaderRuntime.active(),System.nanoTime(),inputConfig.sunPathRotation());
+            var snapshot=uniformSources.isEmpty() && shadow==null?null:HOST_INPUTS.capture(renderer,PROJECTION,ShaderRuntime.active(),System.nanoTime(),inputConfig.sunPathRotation(),shadow);
             var hostValues=snapshot==null?Map.<String,Object>of():CUSTOM_INPUTS.resolve(inputConfig,Minecraft.getInstance().level,ShaderRuntime.active(),snapshot,uniformSources);
             UNIFORMS.prepare(ShaderRuntime.active().definition().resources(),uniformResources,encoder,hostValues);
             var camera=renderer.gameRenderState().levelRenderState.cameraRenderState;
@@ -220,15 +232,20 @@ public final class PackRenderer {
                 if(retained!=null)frame.outputs.put(name,retained.getColorTextureView());
             }
             runPhase(PackPass.Phase.SETUP);runPhase(PackPass.Phase.BEGIN);
-            // No GreenMarine shadow renderer exists yet. Keep the boundary explicit so a future
-            // owned shadow pass can be inserted between BEGIN and SHADOWCOMP without moving phases.
             afterShadow();
             runPhase(PackPass.Phase.PREPARE);
             if(frame!=null)frame.submissionNanos+=System.nanoTime()-started;
         } catch(RuntimeException|LinkageError error) {fail(error);}
     }
 
-    private static void afterShadow() {runPhase(PackPass.Phase.SHADOWCOMP);}
+    private static void afterShadow() {
+        if(frame!=null) {
+            var encoder=RenderSystem.getDevice().createCommandEncoder();
+            var camera=frame.renderer.gameRenderState().levelRenderState.cameraRenderState;
+            SHADOWS.render(encoder,ShaderRuntime.active(),frame.hostSnapshot,camera.pos.x,camera.pos.y,camera.pos.z);
+        }
+        runPhase(PackPass.Phase.SHADOWCOMP);
+    }
 
     /** True only while the actual host opaque/translucent boundary needs a separate pack pass. */
     public static boolean needsAfterOpaque() {
@@ -293,8 +310,8 @@ public final class PackRenderer {
             }
             var namedInputs=new LinkedHashMap<String,GpuTextureView>();
             for(var binding:definition.inputs().entrySet()) namedInputs.put(binding.getKey(),inputView(frame.outputs,binding.getValue()));
-            draw(encoder,pass.resolved().fragment(),attachments,input,main.getDepthTextureView(),renderer.levelLightmap(),main.getColorTextureView(),pass.width(),pass.height(),camera.viewRotationMatrix,voxelData,voxelMaterials,history,frame.historyCamera,namedInputs,uniformBindings(definition),definition.vertex(),definition.vertices());
-            if(!definition.outputs().isEmpty())NAMED.publish(definition.outputs());
+            draw(encoder,pass.resolved().fragment(),attachments,input,main.getDepthTextureView(),renderer.levelLightmap(),main.getColorTextureView(),pass.width(),pass.height(),camera.viewRotationMatrix,voxelData,voxelMaterials,history,frame.historyCamera,namedInputs,definition.inputs(),uniformBindings(definition),definition.vertex(),definition.vertices(),definition.blends());
+            if(!definition.outputs().isEmpty())NAMED.publish(definition.outputs(),encoder);
             if(history!=null) history.submitted(frame.historyCamera,history.copySurfaces(encoder,surfaceNormals,com.koper.greenmarine.client.world.WorldPrograms.surfaceAlbedo(),main.getDepthTextureView()));
             if(retainedOutputs.contains(definition.name())) {
                 if(!definition.outputs().isEmpty()) {
@@ -332,7 +349,11 @@ public final class PackRenderer {
             // Earlier phases may populate named targets, but only a post-world scene result is presented.
             if(last!=null) {
                 if(SceneTargets.integer(last.texture().getFormat()))throw new IllegalArgumentException("An unsigned final target needs an explicit floating-point presentation pass");
-                if(RenderSchedule.canCopy(last.getWidth(0),last.getHeight(0),last.texture().getFormat(),main.width,main.height,main.getColorTexture().getFormat()))
+                if(SHADOWS.active() && ShaderRuntime.rays().effective()==RayMode.HARDWARE && com.koper.greenmarine.client.rt.RayWorld.ready()) {
+                    SHADOWS.presentWithHardwareRt(encoder,main.getColorTextureView(),last,DEPTHS.read(PackDepthSource.WORLD),
+                        com.koper.greenmarine.client.rt.RayWorld.lighting(),com.koper.greenmarine.client.rt.RayWorld.normals());
+                    frame.pixels+=(long)main.width*main.height;
+                } else if(RenderSchedule.canCopy(last.getWidth(0),last.getHeight(0),last.texture().getFormat(),main.width,main.height,main.getColorTexture().getFormat()))
                     encoder.copyTextureToTexture(last.texture(),main.getColorTexture(),0,0,0,0,0,main.width,main.height);
                 else {
                     draw(encoder,"greenmarine:core/copy",main.getColorTextureView(),last,main.getDepthTextureView(),renderer.levelLightmap(),last,main.width,main.height,
@@ -358,9 +379,16 @@ public final class PackRenderer {
             if(depth==null)throw new IllegalStateException("Depth snapshot was not selected for this frame: "+producer);
             return depth;
         }
+        var shadowSource=PackShadowSource.named(producer);
+        if(shadowSource!=null) {
+            var shadow=SHADOWS.read(shadowSource);
+            if(shadow==null)throw new IllegalStateException("Shadow source was not selected for this frame: "+producer);
+            return shadow;
+        }
         var view=outputs.get(producer);
         if(view==null)view=NAMED.read(producer);
         if(view==null)view=PackCompute.image(producer);
+        if(view==null)view=PackCompute.texture(producer);
         if(view==null) throw new IllegalArgumentException("Scene pass output unavailable: "+producer);
         return view;
     }
@@ -429,14 +457,14 @@ public final class PackRenderer {
                              GpuTextureView depth,GpuTextureView lightmapInput,GpuTextureView scene,int width,int height,org.joml.Matrix4fc view,
                              GpuBuffer voxels,GpuTextureView materials,PassHistory history,MarineHistoryFrame.Camera historyCamera,Map<String,GpuTextureView> namedInputs,
                              UniformBindings uniformBindings) {
-        draw(encoder,fragment,outputs,color,depth,lightmapInput,scene,width,height,view,voxels,materials,history,historyCamera,namedInputs,uniformBindings,null,3);
+        draw(encoder,fragment,outputs,color,depth,lightmapInput,scene,width,height,view,voxels,materials,history,historyCamera,namedInputs,Map.of(),uniformBindings,null,3,Map.of());
     }
     private static void draw(CommandEncoder encoder,String fragment,List<GpuTextureView> outputs,GpuTextureView color,
                              GpuTextureView depth,GpuTextureView lightmapInput,GpuTextureView scene,int width,int height,org.joml.Matrix4fc view,
                              GpuBuffer voxels,GpuTextureView materials,PassHistory history,MarineHistoryFrame.Camera historyCamera,Map<String,GpuTextureView> namedInputs,
-                             UniformBindings uniformBindings,String vertex,int vertices) {
+                             Map<String,String> inputSources,UniformBindings uniformBindings,String vertex,int vertices,Map<Integer,PackBlend> blends) {
         var formats=outputs.stream().map(output->output.texture().getFormat()).toList();
-        var compiled = compiled(fragment,vertex,formats,history!=null,history!=null && history.lightingHistory,namedInputs.keySet().stream().sorted().toList(),uniformBindings.definitions());
+        var compiled = compiled(fragment,vertex,formats,history!=null,history!=null && history.lightingHistory,namedInputs.keySet().stream().sorted().toList(),uniformBindings.definitions(),blends);
         var uniform = frameUniform(encoder,width,height,view);
         var rayData=voxels==null?null:com.koper.greenmarine.client.rt.RayWorld.bindings(encoder);
         var environment=voxels==null?null:com.koper.greenmarine.client.world.WorldPrograms.environmentBindings(encoder);
@@ -482,8 +510,13 @@ public final class PackRenderer {
             }
             PackCompute.bindRaster(pass);
             uniformBindings.slices().forEach(pass::setUniform);
-            for(var binding:namedInputs.entrySet()) pass.setUniform(binding.getKey(),binding.getValue(),RenderSystem.getSamplerCache().getClampToEdge(
-                DEPTHS.owns(binding.getValue()) || SceneTargets.integer(binding.getValue().texture().getFormat())?FilterMode.NEAREST:FilterMode.LINEAR));
+            for(var binding:namedInputs.entrySet()) {
+                String producer=inputSources.getOrDefault(binding.getKey(),binding.getKey());
+                var texSpec=PackCompute.textureSpec(producer);
+                var filter=(texSpec!=null?!texSpec.linear():(DEPTHS.owns(binding.getValue()) || SHADOWS.owns(binding.getValue()) || SceneTargets.integer(binding.getValue().texture().getFormat())))?FilterMode.NEAREST:FilterMode.LINEAR;
+                var sampler=(texSpec!=null && texSpec.repeat())?RenderSystem.getSamplerCache().getRepeat(filter):RenderSystem.getSamplerCache().getClampToEdge(filter);
+                pass.setUniform(binding.getKey(),binding.getValue(),sampler);
+            }
             pass.draw(vertices,1,0,0);
         }
     }
@@ -516,6 +549,9 @@ public final class PackRenderer {
         return pipelineFor(fragment,formats,history,lightingHistory,inputs,resources,uniforms,null);
     }
     static RenderPipeline pipelineFor(String fragment,List<GpuFormat> formats,boolean history,boolean lightingHistory,List<String> inputs,PackResources resources,List<String> uniforms,String vertex) {
+        return pipelineFor(fragment,formats,history,lightingHistory,inputs,resources,uniforms,vertex,Map.of());
+    }
+    static RenderPipeline pipelineFor(String fragment,List<GpuFormat> formats,boolean history,boolean lightingHistory,List<String> inputs,PackResources resources,List<String> uniforms,String vertex,Map<Integer,PackBlend> blends) {
         formats=List.copyOf(formats);if(formats.isEmpty())throw new IllegalArgumentException("No colour attachments");
         inputs=inputs.stream().sorted().toList();
         var layout=BindGroupLayout.builder().withUniform("MarineFrame",UniformType.UNIFORM_BUFFER)
@@ -544,19 +580,29 @@ public final class PackRenderer {
             for(var name:resources.images().keySet()) { layout.withUniform(name,UniformType.COMBINED_IMAGE_SAMPLER); storage.put(name,RasterStorage.Kind.IMAGE); }
         }
         var location=Identifier.fromNamespaceAndPath("greenmarine","pack/"+Integer.toUnsignedString(fragment.hashCode())+"/"+Integer.toUnsignedString(formats.hashCode())+(history?"/history":"")+(lightingHistory?"/surfaces":"")+(inputs.isEmpty()?"":"/inputs/"+Integer.toUnsignedString(inputs.hashCode()))
-            +(storage.isEmpty()?"":"/storage/"+Integer.toUnsignedString(storage.hashCode()))+(uniforms.isEmpty()?"":"/uniforms/"+Integer.toUnsignedString(uniforms.hashCode()))+(vertex==null?"":"/vertex/"+Integer.toUnsignedString(vertex.hashCode())));
+            +(storage.isEmpty()?"":"/storage/"+Integer.toUnsignedString(storage.hashCode()))+(uniforms.isEmpty()?"":"/uniforms/"+Integer.toUnsignedString(uniforms.hashCode()))+(vertex==null?"":"/vertex/"+Integer.toUnsignedString(vertex.hashCode()))+(blends.isEmpty()?"":"/blends/"+Integer.toUnsignedString(blends.hashCode())));
         RasterStorage.declare(location.toString(),storage);
         var builder=RenderPipeline.builder().withLocation(location)
             .withVertexShader(vertex==null?Identifier.fromNamespaceAndPath("greenmarine","pack/screenquad"):Identifier.parse(vertex)).withFragmentShader(Identifier.parse(fragment))
             .withBindGroupLayout(layout.build()).withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withCull(false);
-        for(int i=0;i<formats.size();i++)builder.withColorTargetState(i,new ColorTargetState(Optional.empty(),formats.get(i),ColorTargetState.WRITE_ALL));
+        for(int i=0;i<formats.size();i++) {
+            var b=blends.get(i);
+            Optional<com.mojang.renderpearl.api.pipeline.BlendFunction> fn=b!=null && b.enabled()
+                ? Optional.of(new com.mojang.renderpearl.api.pipeline.BlendFunction(
+                    com.mojang.renderpearl.api.pipeline.BlendFactor.valueOf(b.srcColor()),
+                    com.mojang.renderpearl.api.pipeline.BlendFactor.valueOf(b.dstColor()),
+                    com.mojang.renderpearl.api.pipeline.BlendFactor.valueOf(b.srcAlpha()),
+                    com.mojang.renderpearl.api.pipeline.BlendFactor.valueOf(b.dstAlpha())))
+                : Optional.empty();
+            builder.withColorTargetState(i,new ColorTargetState(fn,formats.get(i),ColorTargetState.WRITE_ALL));
+        }
         return builder.build();
     }
-    private static CompiledRenderPipeline compiled(String fragment,String vertex,List<GpuFormat> formats,boolean history,boolean lightingHistory,List<String> inputs,Map<String,PackUniformBlock> uniforms) {
+    private static CompiledRenderPipeline compiled(String fragment,String vertex,List<GpuFormat> formats,boolean history,boolean lightingHistory,List<String> inputs,Map<String,PackUniformBlock> uniforms,Map<Integer,PackBlend> blends) {
         var resources=ShaderRuntime.active().definition().resources();
-        return PIPELINES.computeIfAbsent(new PipelineKey(fragment,vertex,formats,history,lightingHistory,inputs,resources,uniforms), key -> {
+        return PIPELINES.computeIfAbsent(new PipelineKey(fragment,vertex,formats,history,lightingHistory,inputs,resources,uniforms,blends), key -> {
             try (var source = new PackShaders(ShaderRuntime.active(),uniforms)) {
-                var pending = RenderSystem.getDevice().compilePipeline(pipelineFor(fragment,formats,history,lightingHistory,inputs,resources,uniforms.keySet().stream().sorted().toList(),vertex),source,Runnable::run).join();
+                var pending = RenderSystem.getDevice().compilePipeline(pipelineFor(fragment,formats,history,lightingHistory,inputs,resources,uniforms.keySet().stream().sorted().toList(),vertex,blends),source,Runnable::run).join();
                 var compiled = pending.finishCompile();
                 if (compiled == null) throw new IllegalArgumentException("Unable to compile pack shader: "+fragment);
                 return compiled;
@@ -574,7 +620,7 @@ public final class PackRenderer {
     public static void invalidateHistory() { HISTORIES.values().forEach(history->history.frame.invalidate()); }
     private static void closeHistories() { HISTORIES.values().forEach(PassHistory::close); HISTORIES.clear(); }
     private static void closeRetained() { RETAINED.values().forEach(TextureTarget::destroyBuffers); RETAINED.clear(); retainedOutputs=Set.of(); }
-    private static void closeTargets() { DEPTHS.close(); NAMED.close(); closeHistories(); closeRetained(); TARGETS.values().forEach(pair -> { for (var target : pair) target.destroyBuffers(); }); TARGETS.clear(); }
+    private static void closeTargets() { DEPTHS.close(); SHADOWS.close(); NAMED.close(); closeHistories(); closeRetained(); TARGETS.values().forEach(pair -> { for (var target : pair) target.destroyBuffers(); }); TARGETS.clear(); }
     public static void close() {
         frame=null;PHASES.reset();frameEpoch=0;UNIFORMS.reset();HOST_INPUTS.reset();CUSTOM_INPUTS.reset();PackCompute.close(); closeTargets(); PIPELINES.values().forEach(CompiledRenderPipeline::close); PIPELINES.clear();
         if (lightmap != null) lightmap.destroyBuffers(); lightmap = null;

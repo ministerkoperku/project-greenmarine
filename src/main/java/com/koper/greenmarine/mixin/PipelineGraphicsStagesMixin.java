@@ -30,8 +30,11 @@ public abstract class PipelineGraphicsStagesMixin {
     }
     @Redirect(method="generateBackendCreateInfo",at=@At(value="INVOKE",target="Lcom/mojang/renderpearl/frontend/shaders/PipelineBuilder;generateSlotMap(Ljava/util/List;Ljava/lang/String;Lcom/mojang/renderpearl/api/pipeline/ShaderType;)Lit/unimi/dsi/fastutil/ints/Int2ObjectMap;"))
     private Int2ObjectMap<?> greenmarine$chain(List<SpvModule.Reflection.InterfaceVariable> variables,String name,ShaderType type,RenderPipeline pipeline,ShaderSource source,ReferenceArrayList<BackendRenderPipeline.CreateInfo.Shader> shaders,Object2IntOpenHashMap<String> bindings) {
-        var build=GraphicsStageBuild.current();if(build==null)return generateSlotMap(variables,name,type);
-        build.validate(shaders);return Int2ObjectMaps.emptyMap();
+        var build=GraphicsStageBuild.current();
+        if(build!=null) {build.validate(shaders);return Int2ObjectMaps.emptyMap();}
+        // Vulkan supports SPIR-V interface blocks (struct varyings) natively; Renderpearl's frontend slot check rejects baseTypes 9, 10, 14, 15.
+        if(source instanceof com.koper.greenmarine.client.BinaryShaderSource && variables.stream().anyMatch(v->{int b=v.type().baseType();return b==9||b==10||b==14||b==15;})) return Int2ObjectMaps.emptyMap();
+        return generateSlotMap(variables,name,type);
     }
     @Redirect(method="generateBackendCreateInfo",at=@At(value="INVOKE",target="Lcom/mojang/renderpearl/backend/api/SpvModule$Reflection;descriptors()Ljava/util/List;"))
     private List<SpvModule.Reflection.Descriptor> greenmarine$descriptors(SpvModule.Reflection reflection) {

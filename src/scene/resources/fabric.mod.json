@@ -1,0 +1,8 @@
+{
+  "schemaVersion": 1,
+  "id": "greenmarine_scene",
+  "version": "1.0.0",
+  "name": "GreenMarine A/B scene runner",
+  "environment": "client",
+  "mixins": ["greenmarine-scene.mixins.json"]
+}

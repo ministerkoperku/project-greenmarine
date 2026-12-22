@@ -59,14 +59,15 @@ vec3 solVolumetric(vec2 uv,vec3 direction,float distance,bool sky,float columns)
     float cosine=dot(direction,SurfaceSun.xyz),g=.72;
     float forward=(1.0-g*g)/(12.5663706*pow(1.0+g*g-2.0*g*cosine,1.5));
     float phase=mix(.0795775,forward,.7);
-    // Open air uses a low extinction scale, consistent with height fog. The old
-    // indoor-scale density outdoors painted a white layer over sunlit terrain.
+    // Open air keeps subtle god rays that bloom during golden hour; indoors retains dramatic sunbeams.
     float indoor=clamp(extra.w-1.0,0.0,1.0);
-    float density=mix(.001,.063,indoor)*marineParameter(SOL_VOLUMETRIC)*(1.0+Environment.y*2.0);
+    float goldenHour=1.0-smoothstep(.04,.42,SurfaceSun.y);
+    float outdoorDensity=mix(.0028,.0085,goldenHour);
+    float density=mix(outdoorDensity,.063,indoor)*marineParameter(SOL_VOLUMETRIC)*(1.0+Environment.y*2.0);
     // Scattering depends on the air path, not whether its endpoint is sky or a
     // cutout leaf. Different endpoint gains drew flat bright foliage silhouettes.
     // Preserve the existing dense indoor terrain-beam response at indoor=1.
-    return solSunColor()*SurfaceSun.w*extra.y*columns*(1.0-exp(-reach*density))*phase*mix(1.0,10.0,indoor);
+    return solSunColor()*SurfaceSun.w*extra.y*columns*(1.0-exp(-reach*density))*phase*mix(1.25,10.0,indoor);
 }
 vec3 solScene(vec2 uv) {
     vec3 color=solLinear(texture(SceneSampler,uv).rgb);

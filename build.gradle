@@ -46,6 +46,16 @@ if (runtimeProbe) {
         }
     }
 }
+// Vanilla-only scene runner: the same script drives real Iris and GreenMarine for visual/FPS parity.
+def sceneRun = providers.gradleProperty('sceneRun').orNull
+if (sceneRun) {
+    sourceSets {
+        scene {
+            compileClasspath += sourceSets.main.compileClasspath
+            runtimeClasspath += sourceSets.main.output + sourceSets.main.runtimeClasspath
+        }
+    }
+}
 // Legacy fullscreen demo packs stay API fixtures for tests/probes, not release content.
 sourceSets.test.resources.srcDir 'src/samples/resources'
 dependencies {
@@ -227,6 +237,7 @@ loom {
     mods {
         greenmarine { sourceSet sourceSets.main; sourceSet sourceSets.integration }
         if (runtimeProbe) greenmarine_probe { sourceSet sourceSets.probe }
+        if (sceneRun) greenmarine_scene { sourceSet sourceSets.scene }
     }
     runs {
         client {
@@ -279,6 +290,7 @@ loom {
             if (providers.gradleProperty('computeProbe').isPresent()) vmArg '-Dgreenmarine.probe.compute=true'
             if (providers.gradleProperty('graphicsStagesProbe').isPresent()) vmArg '-Dgreenmarine.probe.graphics_stages=true'
             if (providers.gradleProperty('automaticImportProbe').isPresent()) vmArg '-Dgreenmarine.probe.automatic_import=true'
+            if (providers.gradleProperty('importedVisualProbe').isPresent()) vmArg '-Dgreenmarine.probe.imported_visual=true'
             if (providers.gradleProperty('automaticTerrainProbe').isPresent()) vmArg '-Dgreenmarine.probe.automatic_terrain=true'
             if (providers.gradleProperty('worldStageProof').isPresent()) vmArg '-Dgreenmarine.probe.world_stage_proof=' + providers.gradleProperty('worldStageProof').get()
             if (providers.gradleProperty('fragmentDepthProof').isPresent()) vmArg '-Dgreenmarine.probe.fragment_depth=true'
@@ -301,6 +313,13 @@ loom {
             runDir providers.gradleProperty('probeRunDir').getOrElse('run')
             programArgs '--graphicsBackend', providers.gradleProperty('graphicsBackend').getOrElse('vulkan')
             if (providers.gradleProperty('demo').isPresent()) programArgs '--demo'
+            if (sceneRun) {
+                source sourceSets.scene
+                vmArg '-Dscene.output=' + providers.gradleProperty('sceneOutput').get()
+                vmArg '-Dscene.script=' + providers.gradleProperty('sceneScript').get()
+                programArgs '--quickPlaySingleplayer', providers.gradleProperty('sceneWorld').getOrElse('scene')
+                if (sceneRun == 'iris') vmArg '-Dfabric.debug.disableModIds=greenmarine'
+            }
             if (runtimeProbe) {
                 source sourceSets.probe
                 programArgs '--demo', '--width', '960', '--height', '540'

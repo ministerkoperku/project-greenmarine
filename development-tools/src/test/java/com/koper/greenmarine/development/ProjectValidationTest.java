@@ -102,9 +102,9 @@ class ProjectValidationTest {
     }
     @Test void enforcesExternalLoaderTotalRecognizedAssetBudget()throws Exception{
         var project=project("");Path assets=root.resolve("pack/assets/test/data");Files.createDirectories(assets);
-        for(int index=0;index<33;index++)Files.write(assets.resolve("chunk_"+index+".bin"),new byte[262144]);
+        for(int index=0;index<129;index++)Files.write(assets.resolve("chunk_"+index+".bin"),new byte[262144]);
         var result=validate(project,Map.of());
-        assertFalse(result.valid());assertTrue(result.summary().contains("8 MiB"),result.summary());
+        assertFalse(result.valid());assertTrue(result.summary().contains("32 MiB"),result.summary());
     }
     @Test void enforcesExternalLoaderTraversalEntryCount()throws Exception{
         var project=project("");Path docs=root.resolve("pack/notes");Files.createDirectories(docs);

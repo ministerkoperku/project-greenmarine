@@ -37,7 +37,7 @@ class SolsticeHorizonTest(unittest.TestCase):
         specular = '\n'.join(function(common[match.start():], 'vec3 solSunSpecular(')
                              for match in re.finditer(r'vec3 solSunSpecular\(', common))
         illumination = re.search(r'vec3 illumination=solIrradiance[^;]+;', terrain).group()
-        highlight = re.search(r'lit\+=solSunSpecular[^;]+;', terrain).group()
+        highlight = re.search(r'lit\+=solSunSpecular\(shading,[^;]+;', terrain).group()
         blend = 'float sunVisibility=mix(localVisibility,clamp(nativeLight.a,0.0,1.0),nativeCoverage);'
         if blend not in terrain:
             raise ValueError('Production sun visibility composition changed; update the behavioral fixture.')

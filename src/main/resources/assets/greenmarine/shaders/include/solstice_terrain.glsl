@@ -73,11 +73,47 @@ vec3 solReliefNormal(vec3 normal,vec3 position,vec2 uv,float strength) {
         float h=solTexelHeight(texel+ivec2(0,1));
         if(h>=0.0) {gradient.y+=h-height;span.y+=1.0;}
     }
-    gradient=gradient/max(span,vec2(1));
+    gradient=clamp(gradient/max(span,vec2(1)),vec2(-1.5),vec2(1.5));
     vec3 dpyPerp=cross(dpy,normal),dpxPerp=cross(normal,dpx);
     vec3 tangent=dpyPerp*duvx.x+dpxPerp*duvy.x,bitangent=dpyPerp*duvx.y+dpxPerp*duvy.y;
     float scale=inversesqrt(max(max(dot(tangent,tangent),dot(bitangent,bitangent)),1e-36));
-    return normalize(normal-(tangent*gradient.x+bitangent*gradient.y)*scale*strength*2.0);
+    vec3 perturbed=normal-(tangent*gradient.x+bitangent*gradient.y)*scale*strength*1.5;
+    return dot(perturbed,perturbed)>1e-20?normalize(perturbed):normal;
+}
+// Minecraft-styled multi-layer water height: smooth-stepped 16-texel grid keeps crisp voxel character without hard gradient spikes.
+float solWaterHeight(vec2 wp,float t) {
+    vec2 g=wp*16.0;
+    vec2 smoothSnap=(floor(g)+smoothstep(.16,.84,fract(g)))/16.0;
+    vec2 p=mix(wp,smoothSnap,.30);
+    float w1=solNoise(p*1.15+vec2(t*.55,t*.28));
+    float w2=solNoise(p*2.35+vec2(-t*.42,t*.62)+vec2(19.3,7.1));
+    float w3=solNoise(p*4.8+vec2(t*.78,-t*.51)+vec2(5.7,31.4));
+    return w1*.52+w2*.32+w3*.16;
+}
+vec3 solWaterNormal(vec3 pos,vec3 baseNormal,float strength) {
+    if(baseNormal.y<.5 || strength<=0.0) return baseNormal;
+    float dist=length(pos-SurfaceEye.xyz);
+    float fade=1.0-smoothstep(24.0,96.0,dist);
+    if(fade<=0.0) return baseNormal;
+    vec2 wp=pos.xz+SurfaceOrigin.xz;
+    float t=EnvironmentTime.x*1.35*max(.35,marineParameter(SOL_WIND));
+    float eps=.0625;
+    float hc=solWaterHeight(wp,t);
+    float hx=solWaterHeight(wp+vec2(eps,0.0),t);
+    float hz=solWaterHeight(wp+vec2(0.0,eps),t);
+    vec2 grad=vec2(hx-hc,hz-hc)/eps;
+    float amp=.22*strength*fade*(1.0+Environment.y*.55);
+    return normalize(vec3(-grad.x*amp,1.0,-grad.y*amp));
+}
+// Projected sunlit caustics on the submerged riverbed/seafloor.
+float solWaterCaustics(vec3 worldPos,vec3 sunDir) {
+    vec2 proj=worldPos.xz-sunDir.xz*(worldPos.y/max(sunDir.y,.25));
+    vec2 p=mix(proj,(floor(proj*16.0)+.5)/16.0,.35);
+    float t=EnvironmentTime.x*1.1;
+    float a=abs(solNoise(p*1.6+vec2(t*.45,t*.25))-.5);
+    float b=abs(solNoise(p*2.4+vec2(-t*.38,t*.52)+vec2(11.3,23.7))-.5);
+    float ridge=1.0-clamp((a+b)*2.6,0.0,1.0);
+    return ridge*ridge*ridge;
 }
 layout(location=0) in float sphericalVertexDistance;
 layout(location=1) in float cylindricalVertexDistance;
@@ -105,7 +141,9 @@ void main() {
     vec3 shading=normal;
 #ifndef GREENMARINE_SURFACE_CAPTURE
     // Derivatives must run before any discard.
-    shading=solReliefNormal(normal,surfacePosition,texCoord0,water?0.0:marineParameter(SOL_RELIEF));
+    float relief=water?0.0:marineParameter(SOL_RELIEF)*mix(.35,1.0,clamp(max(surfaceLight.y,surfaceLight.x*1.4),0.0,1.0));
+    shading=solReliefNormal(normal,surfacePosition,texCoord0,relief);
+    shading=normalize(mix(normal,shading,clamp(dot(normal,shading)*1.5-.25,0.0,1.0)));
 #endif
     vec4 sampled=UseRgss==1?sampleRGSS(Sampler0,texCoord0,1.0/TextureSize):sampleNearest(Sampler0,texCoord0,1.0/TextureSize);
     vec4 color=sampled*vertexColor;
@@ -135,10 +173,10 @@ void main() {
         else if(material.w==2.0 || material.w==8.0 || material.w==9.0) material=vec4(roughness,0.0,0.0,1.0);
     }
 #ifdef GREENMARINE_SURFACE_CAPTURE
-    // Translucent phase (SurfaceInfo.x set): keep water only. Capturing glass/ice hid the opaque
-    // surface behind it from native rays, so everything seen through a pane lost RT shadows,
-    // GI and reflections (falling back to the sky).
-    if(SurfaceInfo.x>.5 && !water) discard;
+    // Translucent phase (SurfaceInfo.x set): keep water and ice so frozen rivers receive full RT
+    // shadows, GI and reflections instead of coarse heightfield fallback. Skip glass panes so rooms
+    // seen through windows keep their own RT lighting.
+    if(SurfaceInfo.x>.5 && !water && material.w!=6.0) discard;
     captureNormalDepth=vec4(normal,gl_FragCoord.z);
     captureAlbedo=vec4(base,(water?4.0:(puddle>.12?3.0:material.w))+roughness*.5);
 #elif defined(OIT_ALPHA_ONLY)
@@ -188,25 +226,30 @@ void main() {
         vec3 inverse=1.0/max(abs(SurfaceSun.xyz),vec3(1e-4))*sign(SurfaceSun.xyz+vec3(1e-6));
         vec3 exits=max((RayBoundsMin.xyz-surfacePosition)*inverse,(RayBoundsMax.xyz-surfacePosition)*inverse);
         float leave=max(min(exits.x,min(exits.y,exits.z)),1.0);
-        float localColumns=nativeCoverage<1.0?marineHeightFieldSun(surfacePosition+normal*.1,SurfaceSun.xyz,1.0):1.0;
+        float localColumns=nativeCoverage<1.0?marineHeightFieldSun(surfacePosition+normal*.1,SurfaceSun.xyz,2.0):1.0;
         float tracedColumns=nativeCoverage>0.0?marineHeightFieldSun(surfacePosition+normal*.1,SurfaceSun.xyz,leave):1.0;
-        // Blend complete shadow solutions. Switching the start distance as soon as
-        // coverage becomes positive turned a fully shadowed roof into full sun.
+        // Blend complete shadow solutions. Outside RT coverage, gate fallback direct sun by
+        // vanilla skylight so covered rooms/caves never receive full sun on fallback pixels.
         float columns=mix(localColumns,tracedColumns,nativeCoverage);
-        sunVisibility=mix(localVisibility*localColumns,clamp(nativeLight.a,0.0,1.0)*tracedColumns,nativeCoverage);
+        float fallbackSkyMask=smoothstep(.70,.93,surfaceLight.y);
+        float localShadow=min(localVisibility,localColumns)*fallbackSkyMask;
+        sunVisibility=mix(localShadow,clamp(nativeLight.a,0.0,1.0)*tracedColumns,nativeCoverage);
         // Diagnostic 8: height-field sun visibility (white lit, red shadowed by distant columns).
         if(abs(marineParameter(SOL_SURFACE_DEBUG)-8.0)<.5) {fragColor=vec4(1,columns,columns,1);return;}
     } else if(!water && abs(marineParameter(SOL_SURFACE_DEBUG)-8.0)<.5) {fragColor=vec4(.2,.2,.2,1);return;}
-    float ambientOcclusion=mix(1.0,pow(clamp(occlusion,0.0,1.0),2.0),clamp(nativeCoverage*marineParameter(SOL_OCCLUSION),0.0,1.0))*solPbrOcclusion;
+    float ambientOcclusion=mix(1.0,clamp(occlusion,0.0,1.0),clamp(nativeCoverage*marineParameter(SOL_OCCLUSION)*.50,0.0,1.0))*solPbrOcclusion;
     vec3 illumination=solIrradiance(shading,normal,surfaceLight.y,0.0,sunVisibility,ambientOcclusion)
         +solIrradiance(shading,normal,0.0,surfaceLight.x,1.0,ambientOcclusion)*(1.0-tracedBlocks);
     // Native irradiance holds the traced light (sun by day, moon by night); strip exactly that.
     float tracedDirect=max(dot(normal,normalize(RaySun.xyz+vec3(0,1e-6,0))),0.0)*max(RaySun.w,0.0);
     vec3 indirect=max(nativeLight.rgb-vec3(RayOptions.x+tracedDirect*nativeLight.a),vec3(0));
-    illumination+=indirect*nativeCoverage;
+    // Balance RT GI with a subtle distant sky-bounce so shadows stay consistent in brightness when approaching.
+    vec3 distantBounce=solSunColor()*SurfaceSun.w*.055*surfaceLight.y*(1.0-sunVisibility)*solDay();
+    illumination+=mix(distantBounce,indirect*.65,nativeCoverage);
     vec3 lit=base*illumination*(1.0-wet*.16);
-    // Snow is a climate overlay on exposed top faces, preserving atlas textures.
-    float snow=Climate.y*marineParameter(SOL_SNOW)*smoothstep(.6,.98,normal.y)*smoothstep(.7,1.0,surfaceLight.y);
+    // Optional climate snow overlay (default 0): never paint over ice, glass, water or cutout foliage.
+    float snow=(material.w==5.0 || material.w==6.0 || water)?0.0
+        :Climate.y*marineParameter(SOL_SNOW)*smoothstep(.6,.98,normal.y)*smoothstep(.7,1.0,surfaceLight.y);
     lit=mix(lit,vec3(.72,.78,.83)*illumination,clamp(snow,0.0,.7));
     // Emission belongs to the material. Incoming block light also illuminates ordinary
     // sand/stone and cannot identify sources; bright lava texels need no albedo threshold.
@@ -215,29 +258,56 @@ void main() {
     if(addon.a>0.0) emission=max(emission,addon.b*2.0*marineParameter(SOL_EMISSION)/.35);
     lit+=base*emission;
     if(water) {
-        vec3 absorptionColor=vec3(.012,.095,.14)*(.3+.7*solDay());
-        vec2 refracted=clamp(uv+normal.xz*.007*marineParameter(SOL_REFRACTION),vec2(.001),vec2(.999));
+        // Use a stable upward normal on flat water surfaces so vertex waves do not facet triangles.
+        vec3 flatWaterNormal=normal.y>.65?vec3(0,1,0):normal;
+        vec3 waterNormal=solWaterNormal(surfacePosition,flatWaterNormal,marineParameter(SOL_WAVES));
+        vec3 biomeTint=solLinear(surfaceColor.rgb);
+        float texDetail=mix(.88,1.12,clamp(solLuma(sampled.rgb)*1.2,0.0,1.0));
+        vec3 deepWater=mix(vec3(.009,.065,.115),biomeTint*vec3(.18,.30,.34),.62)*(.22+.78*solDay())*max(surfaceLight.y,.12);
+        vec2 refractOffset=waterNormal.xz*.016*marineParameter(SOL_REFRACTION);
+        vec2 refracted=clamp(uv+refractOffset,vec2(.001),vec2(.999));
         float opaqueDepth=texture(MarineOpaqueDepth,refracted).r;
         float thickness=18.0;
+        vec3 behind=surfacePosition-view*thickness;
         if(opaqueDepth>1e-6) {
-            vec3 behind=marineRelativeWorldPosition(refracted,opaqueDepth);
+            behind=marineRelativeWorldPosition(refracted,opaqueDepth);
             if(length(behind)<length(surfacePosition)-.15) {
                 refracted=uv;opaqueDepth=texture(MarineOpaqueDepth,uv).r;
                 if(opaqueDepth>1e-6) behind=marineRelativeWorldPosition(uv,opaqueDepth);
             }
             if(opaqueDepth>1e-6) thickness=clamp(length(behind)-length(surfacePosition),0.0,30.0);
         }
-        // Spectral absorption plus suspended-particle extinction. Opacity also
-        // controls optical density while retaining host transparency ordering.
+        // Spectral absorption tinted by biome colour, keeping crystal-clear shallow water.
         float opticalDensity=marineParameter(SOL_ABSORPTION)*marineParameter(SOL_WATER_ALPHA);
-        vec3 transmission=exp(-vec3(.70,.32,.22)*max(.25,thickness)*opticalDensity);
+        vec3 absorbCoeff=mix(vec3(.58,.24,.16),vec3(.65,.30,.22)/max(biomeTint+vec3(.25),vec3(.35)),.4);
+        vec3 transmission=exp(-absorbCoeff*max(.18,thickness)*opticalDensity);
         vec3 underwater=solLinear(texture(MarineOpaqueColor,refracted).rgb);
-        lit=mix(absorptionColor,underwater,transmission);
-        vec3 reflection=solSky(reflected,true)*marineSkyVisibility(surfaceLight.y);
+        // Sunlit caustics dancing on the submerged floor.
+        if(SurfaceSun.w>0.0 && SurfaceSun.y>.02 && thickness<14.0) {
+            float caustic=solWaterCaustics(behind+vec3(SurfaceOrigin.x,Environment.x,SurfaceOrigin.z),SurfaceSun.xyz);
+            float causticFade=smoothstep(.04,.55,thickness)*exp(-thickness*.16)*sunVisibility*surfaceLight.y*solDay();
+            underwater+=underwater*solSunColor()*caustic*causticFade*1.45;
+        }
+        vec3 shallowTint=mix(vec3(1.0),mix(vec3(.82,.97,1.0),biomeTint*1.25,.5),clamp(thickness*.22,0.0,.55));
+        lit=mix(deepWater*texDetail,underwater*shallowTint,transmission);
+        // Subtle subsurface turquoise glow when viewing waves towards the sun.
+        float sss=pow(max(dot(-view,SurfaceSun.xyz),0.0),4.0)*smoothstep(.02,.25,SurfaceSun.y)*sunVisibility*surfaceLight.y;
+        lit+=mix(vec3(.02,.18,.22),biomeTint*.24,.5)*solSunColor()*sss*(1.0-exp(-thickness*.35))*.55;
+        // Crisp pixel-styled shoreline foam where water meets solid edges.
+        if(thickness<.38) {
+            vec2 foamCoord=floor((surfacePosition.xz+SurfaceOrigin.xz)*8.0)/8.0;
+            float foamWave=solNoise(foamCoord+vec2(EnvironmentTime.x*.35,-EnvironmentTime.x*.25));
+            float foam=(1.0-smoothstep(.02,.34,thickness))*smoothstep(.38,.78,foamWave)*.38*max(surfaceLight.y,.2);
+            vec3 foamColor=(solAmbient(waterNormal)+solSunColor()*max(dot(waterNormal,SurfaceSun.xyz),0.0)*sunVisibility)*surfaceLight.y;
+            lit=mix(lit,max(foamColor,vec3(.04)),clamp(foam,0.0,.55));
+        }
+        vec3 waterReflected=reflect(-view,waterNormal);
+        if(waterReflected.y<0.0) waterReflected=reflect(-view,flatWaterNormal);
+        vec3 reflection=solSky(waterReflected,true)*marineSkyVisibility(surfaceLight.y);
         if(SkyColor.w>.5 && marineSurfaceRayReady()) {
             vec4 captured=texture(MarineSurfaceNormalDepth,uv);
             vec4 capturedMaterial=texture(MarineSurfaceAlbedo,uv);
-            bool sameWater=floor(capturedMaterial.a+.0001)==4.0 && dot(captured.xyz,normal)>.92
+            bool sameWater=floor(capturedMaterial.a+.0001)==4.0 && dot(captured.xyz,normal)>.90
                 && abs(captured.w-gl_FragCoord.z)<max(.00001,gl_FragCoord.z*.01);
             if(sameWater) {
                 vec4 unusedLighting,hit;
@@ -247,8 +317,16 @@ void main() {
                 }
             }
         }
-        float fresnel=.02+.98*pow(1.0-max(dot(normal,view),0.0),5.0);
-        lit=mix(lit,reflection,clamp(fresnel*marineParameter(SOL_REFLECTION),0.0,1.0));
+        float fresnel=.02+.98*pow(1.0-max(dot(waterNormal,view),0.0),5.0);
+        lit=mix(lit,reflection,clamp(fresnel*marineParameter(SOL_REFLECTION)*1.15,0.0,.96));
+        // Sparkling sun and moon specular glints on the water waves.
+        lit+=solSunSpecular(waterNormal,flatWaterNormal,view,.065,vec3(.04),sunVisibility*surfaceLight.y)*marineParameter(SOL_SPECULAR)*1.35;
+        if(Moon.w>0.0 && Moon.y>.02) {
+            vec3 mh=normalize(view+Moon.xyz);
+            float mnh=max(dot(waterNormal,mh),0.0);
+            float mSpec=pow(mnh,96.0)*Moon.w*sunVisibility*surfaceLight.y*marineParameter(SOL_NIGHT)*.45;
+            lit+=vec3(.48,.66,.95)*mSpec*marineParameter(SOL_SPECULAR);
+        }
     } else if(puddle>.01) {
         // Raindrop ripples tilt the sky reflection; the traced reflection keeps the flat surface.
         vec2 ripplePosition=(surfacePosition.xz+SurfaceOrigin.xz)*3.0;
@@ -273,14 +351,16 @@ void main() {
     } else if(material.y>0.0) {
         vec3 fresnel=pbr.present?marinePbrFresnel(pbr,base,dot(normal,view)):solMaterialFresnel(base,material.w,max(dot(normal,view),0.0));
         vec3 reflection=solSky(reflected,true)*marineSkyVisibility(surfaceLight.y);
+        // Clamp sky reflection energy on ice/glass so a grazing angle toward the sun disc does not blow out to solid white.
+        if(material.w==5.0 || material.w==6.0) reflection=min(reflection,vec3(1.35));
         reflection=mix(reflection,max(nativeReflection.rgb,vec3(0)),clamp(nativeReflection.a*nativeCoverage,0.0,1.0));
-        vec3 weight=material.w==8.0?solSpecularWeight(fresnel,roughness,material.w)
+        vec3 weight=(material.w==5.0 || material.w==6.0 || material.w==8.0)?solSpecularWeight(fresnel,roughness,material.w)
             :clamp(fresnel*material.y*(1.0-roughness)*marineParameter(SOL_REFLECTION),vec3(0),vec3(1));
         lit=mix(lit,reflection,weight);
     }
     if(!water) {
-        // Every surface gets a sun highlight; dielectrics use F0 0.04, metals their albedo.
-        vec3 f0=pbr.present?marinePbrF0(pbr,base):(material.w==2.0?base:vec3(material.w==8.0?.17:.04));
+        // Every surface gets a sun highlight; dielectrics use F0 0.04, metals their albedo, ice stays subtle.
+        vec3 f0=pbr.present?marinePbrF0(pbr,base):(material.w==2.0?base:vec3(material.w==8.0?.17:(material.w==6.0?.018:.04)));
         lit+=solSunSpecular(shading,normal,view,clamp(roughness*.78,.08,1.0),f0,sunVisibility*surfaceLight.y)*marineParameter(SOL_SPECULAR)*(addon.a>0.0?addon.g:1.0);
     }
     color.rgb=solDisplay(lit);

@@ -14,8 +14,8 @@ public final class ExternalPacks {
     // Count preserved project sources as entries, but snapshot only namespaced assets.
     // Linked multi-stage packs need room for GLSL fallbacks alongside optional SPIR-V.
     private static final int MAX_FILES = 4096;
-    private static final int MAX_PACK_BYTES = 32 * 1024 * 1024;
-    private static final int MAX_SCAN_BYTES = 128 * 1024 * 1024;
+    private static final int MAX_PACK_BYTES = 128 * 1024 * 1024;
+    private static final int MAX_SCAN_BYTES = 256 * 1024 * 1024;
     private ExternalPacks() {}
 
     /** Sources have private assets, then fall back to mounted engine/game resources. No GPU calls. */
@@ -109,8 +109,9 @@ public final class ExternalPacks {
     }
 
     private static byte[] read(InputStream input, String name) throws IOException {
-        int limit = name.endsWith(".spv") ? ShaderBinary.MAX_BYTES : 262_144;
-        if (name.contains("/greenmarine/packs/") || name.endsWith(".lua")) limit = 65_536;
+        int limit = name.endsWith(".spv") ? ShaderBinary.MAX_BYTES : name.endsWith(".png") ? 32 * 1024 * 1024 : 262_144;
+        if (name.contains("/greenmarine/packs/")) limit = 4 * 1024 * 1024;
+        else if (name.endsWith(".lua")) limit = 65_536;
         var data = input.readNBytes(limit + 1);
         if (data.length > limit) throw new IllegalArgumentException("Resource exceeds " + limit + " bytes: " + name);
         return data;

@@ -10,7 +10,10 @@ import java.util.Map;
 import java.util.Set;
 import java.util.LinkedHashSet;
 
-public record ShaderPack(String id, String name, String script, List<PackParameter> parameters, List<PackPass> passes, List<PackProgram> programs, List<String> materialAddons, PackResources resources, Map<String,PackTarget> targets,PackInputs uniformInputs,String worldColor,PackTerrain terrain) {
+public record ShaderPack(String id, String name, String script, List<PackParameter> parameters, List<PackPass> passes, List<PackProgram> programs, List<String> materialAddons, PackResources resources, Map<String,PackTarget> targets,PackInputs uniformInputs,String worldColor,PackTerrain terrain,PackShadow shadow) {
+    public ShaderPack(String id,String name,String script,List<PackParameter> parameters,List<PackPass> passes,List<PackProgram> programs,List<String> materialAddons,PackResources resources,Map<String,PackTarget> targets,PackInputs uniformInputs,String worldColor,PackTerrain terrain) {
+        this(id,name,script,parameters,passes,programs,materialAddons,resources,targets,uniformInputs,worldColor,terrain,null);
+    }
     public ShaderPack(String id,String name,String script,List<PackParameter> parameters,List<PackPass> passes,List<PackProgram> programs,List<String> materialAddons,PackResources resources,Map<String,PackTarget> targets,PackInputs uniformInputs,String worldColor) {
         this(id,name,script,parameters,passes,programs,materialAddons,resources,targets,uniformInputs,worldColor,PackTerrain.NONE);
     }
@@ -46,8 +49,16 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
         if(terrain.enabled() && programs.stream().noneMatch(p->p.target()==PackProgram.Target.TERRAIN && p.vertex()!=null && !p.pipelines().isEmpty()))
             throw new IllegalArgumentException("Captured terrain requires an explicit vanilla terrain program and exact pipeline selectors");
         if(terrain.enabled())for(var program:programs)if(program.target()==PackProgram.Target.TERRAIN
-            && (program.vertex()==null || program.pipelines().isEmpty() || !PackTerrain.PIPELINES.containsAll(program.pipelines()) || program.surface()!=null || program.worldRays()))
+            && (program.vertex()==null || program.pipelines().isEmpty() || !terrain.pipelines().containsAll(program.pipelines()) || program.surface()!=null || program.worldRays()))
             throw new IllegalArgumentException("Captured terrain programs require supported exact vanilla pipelines without surface replay");
+        if(shadow!=null && !terrain.indirect())throw new IllegalArgumentException("Shadow programs require captured terrain with indirect draws");
+        if(programs.stream().anyMatch(p->p.target()==PackProgram.Target.SHADOW))throw new IllegalArgumentException("Shadow programs belong to the shadow section");
+        if(shadow!=null)for(var program:shadow.programs()) {
+            for(String input:program.inputs().values())if(PackShadowSource.named(input)!=null && !input.equals("empty_3d")
+                || PackDepthSource.named(input)==null && PackShadowSource.named(input)==null && !targets.containsKey(input) && !resources.images().containsKey(input) && !resources.textures().containsKey(input))
+                throw new IllegalArgumentException("Shadow program cannot read "+input);
+            for(String uniform:program.uniforms().values())if(!resources.uniforms().containsKey(uniform))throw new IllegalArgumentException("Shadow program uses an undeclared uniform resource: "+uniform);
+        }
         if(targets.size()>64)throw new IllegalArgumentException("At most 64 named colour targets per pack");
         for(var target:targets.entrySet()) {
             requireUserResource(target.getKey());
@@ -91,7 +102,7 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
                     || passNames.contains(binding) || (resources.uniforms().containsKey(binding) && !binding.equals(resource)))
                     throw new IllegalArgumentException("Uniform block binding shadows a pack resource or pass: "+binding);
             }
-            for(var producer:pass.inputs().values()) if(PackDepthSource.named(producer)==null && !earlierScenes.contains(producer) && !resources.images().containsKey(producer) && !targets.containsKey(producer))
+            for(var producer:pass.inputs().values()) if(PackDepthSource.named(producer)==null && PackShadowSource.named(producer)==null && !earlierScenes.contains(producer) && !resources.images().containsKey(producer) && !resources.textures().containsKey(producer) && !targets.containsKey(producer))
                 throw new IllegalArgumentException("Input for "+pass.name()+" requires an earlier scene pass or pack image: "+producer);
             for(var output:pass.outputs().values()) if(!targets.containsKey(output))
                 throw new IllegalArgumentException("Output of "+pass.name()+" uses an undeclared colour target: "+output);
@@ -116,7 +127,7 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
                     throw new IllegalArgumentException("World target must match the borrowed host depth dimensions: "+output);
             }
             for(var input:program.inputs().entrySet()) {
-                if(PackDepthSource.named(input.getValue())==null && !targets.containsKey(input.getValue()) && !resources.images().containsKey(input.getValue()))
+                if(PackDepthSource.named(input.getValue())==null && PackShadowSource.named(input.getValue())==null && !targets.containsKey(input.getValue()) && !resources.images().containsKey(input.getValue()) && !resources.textures().containsKey(input.getValue()))
                     throw new IllegalArgumentException("World input requires a named target or pack image: "+input.getValue());
                 if(resources.images().containsKey(input.getKey()) || resources.buffers().containsKey(input.getKey()) || resources.uniforms().containsKey(input.getKey()))
                     throw new IllegalArgumentException("World input shadows a pack resource: "+input.getKey());
@@ -170,20 +181,25 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
                 passes.add(new PackPass(pass.get("name").getAsString(), stage,
                     pass.get(stage == PackPass.Stage.COMPUTE ? "compute" : "fragment").getAsString(), optional(pass, "fallback"),
                     value(pass, "requires", PackPass.Requirement.NONE), value(pass, "minQuality", Quality.LOW),
-                    pass.has("scale") ? pass.get("scale").getAsFloat() : 1, optional(pass, "spirv"),value(pass,"format",PackPass.Format.SCENE),pass.has("history") && pass.get("history").getAsBoolean(),inputs(pass),pass.has("lightingHistory") && pass.get("lightingHistory").getAsBoolean(),groups(pass),outputs(pass),uniformBindings(pass),value(pass,"phase",PackPass.Phase.COMPOSITE),optional(pass,"vertex"),vertexCount(pass)));
+                    pass.has("scale") ? pass.get("scale").getAsFloat() : 1, optional(pass, "spirv"),value(pass,"format",PackPass.Format.SCENE),pass.has("history") && pass.get("history").getAsBoolean(),inputs(pass),pass.has("lightingHistory") && pass.get("lightingHistory").getAsBoolean(),groups(pass),outputs(pass),uniformBindings(pass),value(pass,"phase",PackPass.Phase.COMPOSITE),optional(pass,"vertex"),vertexCount(pass),blends(pass)));
             }
-            var programs=new ArrayList<PackProgram>();
-            if(json.has("programs")) for(var entry:json.getAsJsonArray("programs")) {
-                var program=entry.getAsJsonObject();
-                programs.add(new PackProgram(value(program,"target",PackProgram.Target.TERRAIN),optional(program,"vertex"),
-                    program.get("fragment").getAsString(),program.has("worldRays") && program.get("worldRays").getAsBoolean(),optional(program,"surface"),program.has("surfaceOnly") && program.get("surfaceOnly").getAsBoolean(),program.has("voxelShadows") && program.get("voxelShadows").getAsBoolean(),
-                    program.has("surfaceBeforeTerrain")?program.get("surfaceBeforeTerrain").getAsBoolean():PackProgram.defaultSurfaceBeforeTerrain(program.get("fragment").getAsString(),optional(program,"surface")),outputs(program),inputs(program),uniformBindings(program),pipelineSelectors(program),worldStages(program),patchVertices(program)));
-            }
+            var programs=json.has("programs")?programs(json.getAsJsonArray("programs")):List.<PackProgram>of();
+            var shadow=json.has("shadow")?json.getAsJsonObject("shadow"):null;
             return new ShaderPack(id, json.has("name") ? json.get("name").getAsString() : id,
-                optional(json, "script"), parameters, passes,programs,materialAddons(json),resources(json),targets(json),uniformInputs(json),optional(json,"worldColor"),PackTerrain.parse(json.has("terrain")?json.getAsJsonObject("terrain"):null));
+                optional(json, "script"), parameters, passes,programs,materialAddons(json),resources(json),targets(json),uniformInputs(json),optional(json,"worldColor"),PackTerrain.parse(json.has("terrain")?json.getAsJsonObject("terrain"):null),PackShadow.parse(shadow,shadow==null?List.of():programs(shadow.getAsJsonArray("programs"))));
         } catch (RuntimeException error) {
             throw new IllegalArgumentException("Invalid GreenMarine shaderpack: " + error.getMessage(), error);
         }
+    }
+    private static List<PackProgram> programs(com.google.gson.JsonArray json) {
+        var programs=new ArrayList<PackProgram>();
+        for(var entry:json) {
+            var program=entry.getAsJsonObject();
+            programs.add(new PackProgram(value(program,"target",PackProgram.Target.TERRAIN),optional(program,"vertex"),
+                program.get("fragment").getAsString(),program.has("worldRays") && program.get("worldRays").getAsBoolean(),optional(program,"surface"),program.has("surfaceOnly") && program.get("surfaceOnly").getAsBoolean(),program.has("voxelShadows") && program.get("voxelShadows").getAsBoolean(),
+                program.has("surfaceBeforeTerrain")?program.get("surfaceBeforeTerrain").getAsBoolean():PackProgram.defaultSurfaceBeforeTerrain(program.get("fragment").getAsString(),optional(program,"surface")),outputs(program),inputs(program),uniformBindings(program),pipelineSelectors(program),worldStages(program),patchVertices(program),blends(program)));
+        }
+        return programs;
     }
     private static Map<com.koper.greenmarine.api.render.GraphicsStage,String> worldStages(JsonObject program) {
         var stages=new java.util.EnumMap<com.koper.greenmarine.api.render.GraphicsStage,String>(com.koper.greenmarine.api.render.GraphicsStage.class);
@@ -240,6 +256,15 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
         }
         return bindings;
     }
+    private static Map<Integer,PackBlend> blends(JsonObject pass) {
+        if(!pass.has("blends"))return Map.of();
+        var result=new java.util.TreeMap<Integer,PackBlend>();
+        for(var entry:pass.getAsJsonObject("blends").entrySet()) {
+            if(!entry.getKey().matches("0|[1-9][0-9]?"))throw new IllegalArgumentException("Invalid blend location: "+entry.getKey());
+            result.put(Integer.parseInt(entry.getKey()),PackBlend.parse(entry.getValue().getAsString()));
+        }
+        return result;
+    }
     private static Map<Integer,String> outputs(JsonObject pass) {
         if(!pass.has("outputs"))return Map.of();
         var result=new LinkedHashMap<Integer,String>();
@@ -255,7 +280,7 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
         var result=new LinkedHashMap<String,PackTarget>();
         for(var entry:json.getAsJsonObject("targets").entrySet()) {
             var target=entry.getValue().getAsJsonObject();
-            for(var key:target.keySet())if(!java.util.Set.of("format","size","scale","clear","clearEachFrame").contains(key))throw new IllegalArgumentException("Unknown target property: "+key);
+            for(var key:target.keySet())if(!java.util.Set.of("format","size","scale","clear","clearEachFrame","mipmaps").contains(key))throw new IllegalArgumentException("Unknown target property: "+key);
             int width=0,height=0;float scale=target.has("scale")?target.get("scale").getAsFloat():1;
             if(target.has("size")) {
                 var size=target.getAsJsonArray("size");
@@ -268,14 +293,14 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
                 for(var component:target.getAsJsonArray("clear"))components.add(component.getAsDouble());
                 clear=components;
             }
-            result.put(entry.getKey(),new PackTarget(value(target,"format",PackResources.Format.RGBA16F),width,height,scale,clear,target.has("clearEachFrame") && target.get("clearEachFrame").getAsBoolean()));
+            result.put(entry.getKey(),new PackTarget(value(target,"format",PackResources.Format.RGBA16F),width,height,scale,clear,target.has("clearEachFrame") && target.get("clearEachFrame").getAsBoolean(),target.has("mipmaps") && target.get("mipmaps").getAsBoolean()));
         }
         return result;
     }
     private static PackResources resources(JsonObject json) {
         if (!json.has("resources")) return PackResources.NONE;
         var root = json.getAsJsonObject("resources");
-        for (var key : root.keySet()) if (!key.equals("images") && !key.equals("buffers") && !key.equals("uniforms")) throw new IllegalArgumentException("Unknown resource kind: " + key);
+        for (var key : root.keySet()) if (!key.equals("images") && !key.equals("buffers") && !key.equals("uniforms") && !key.equals("textures")) throw new IllegalArgumentException("Unknown resource kind: " + key);
         var images = new LinkedHashMap<String, PackResources.Image>(); var buffers = new LinkedHashMap<String, PackResources.Buffer>();
         if (root.has("images")) for (var entry : root.getAsJsonObject("images").entrySet()) {
             var image = entry.getValue().getAsJsonObject();
@@ -307,7 +332,20 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
             }
             uniforms.put(entry.getKey(),new PackUniformBlock(members));
         }
-        return new PackResources(images, buffers,uniforms);
+        var textures=new LinkedHashMap<String,PackResources.Texture>();
+        if(root.has("textures"))for(var entry:root.getAsJsonObject("textures").entrySet()) {
+            if(entry.getValue().isJsonPrimitive()) {
+                textures.put(entry.getKey(),new PackResources.Texture(entry.getValue().getAsString(),true,true));
+            } else {
+                var tex=entry.getValue().getAsJsonObject();
+                for(String key:tex.keySet())if(!java.util.Set.of("resource","linear","repeat").contains(key))
+                    throw new IllegalArgumentException("Unknown texture property: "+key);
+                boolean linear=!tex.has("linear") || tex.get("linear").getAsBoolean();
+                boolean repeat=!tex.has("repeat") || tex.get("repeat").getAsBoolean();
+                textures.put(entry.getKey(),new PackResources.Texture(tex.get("resource").getAsString(),linear,repeat));
+            }
+        }
+        return new PackResources(images, buffers,uniforms,textures);
     }
     private static String uniformMemberString(JsonObject member,String key) {
         var value=member.get(key);

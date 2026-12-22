@@ -37,7 +37,7 @@ public final class RenderSchedule {
         var available=new HashSet<String>();
         for(var selected:result) {
             var definition=selected.resolved().definition();
-            for(var producer:definition.inputs().values()) if(PackDepthSource.named(producer)==null && !available.contains(producer) && !pack.resources().images().containsKey(producer) && !pack.targets().containsKey(producer))
+            for(var producer:definition.inputs().values()) if(PackDepthSource.named(producer)==null && PackShadowSource.named(producer)==null && !available.contains(producer) && !pack.resources().images().containsKey(producer) && !pack.resources().textures().containsKey(producer) && !pack.targets().containsKey(producer))
                 throw new IllegalArgumentException("Selected pass "+definition.name()+" requires unavailable scene pass: "+producer);
             if(definition.stage()==PackPass.Stage.SCENE) available.add(definition.name());
         }

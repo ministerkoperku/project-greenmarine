@@ -89,7 +89,8 @@ tasks.register('irisConvert', JavaExec) {
     classpath = sourceSets.main.runtimeClasspath + files(greenmarineJar)
     mainClass = 'com.koper.greenmarine.development.IrisImporter'
     jvmArgs '--enable-native-access=ALL-UNNAMED'
-    maxHeapSize = '2g'
+    if (providers.gradleProperty('irisCompileCache').isPresent()) systemProperty 'greenmarine.iris.compileCache', providers.gradleProperty('irisCompileCache').get()
+    maxHeapSize = '6g'
     args providers.gradleProperty('irisPack').getOrElse(''), providers.gradleProperty('irisDestination').getOrElse('')
 }
 

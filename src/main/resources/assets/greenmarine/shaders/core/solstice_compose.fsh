@@ -41,14 +41,15 @@ void main() {
                 if(consistent) {
                     // Match the validated nearest surface texel at entity/material boundaries.
                     vec3 old=texelFetch(HistorySampler,ivec2(uv*vec2(textureSize(HistorySampler,0))),0).rgb;
-                    // Reproject only compatible land; settle new lighting within a short time window.
                     float settling=RayOptions.w>.5?1.0-smoothstep(.045,.09,RayOptions.z):0.0;
-                    float limit=mix(.045,.5,settling)*(1.0-Climate.z);
+                    float delta=abs(solLuma(old)-solLuma(color));
+                    float change=smoothstep(.05,.22,delta);
+                    float limit=mix(.045,.18,settling)*(1.0-Climate.z)*(1.0-change*.85);
                     old=clamp(old,color-vec3(limit),color+vec3(limit));
                     float temporal=exp(-max(HistoryInfo.w,.001)/.022);
-                    float stability=min(.78,temporal)*min(1.0,HistoryInfo.z/(HistoryInfo.z+1.0))*(1.0-Climate.z);
-                    float response=temporal*settling*(1.0-Climate.z);
-                    color=mix(color,old,clamp(max(stability,response),0.0,.96));
+                    float stability=min(.78,temporal)*min(1.0,HistoryInfo.z/(HistoryInfo.z+1.0))*(1.0-Climate.z)*(1.0-change);
+                    float response=temporal*settling*(1.0-Climate.z)*(1.0-change);
+                    color=mix(color,old,clamp(max(stability,response),0.0,.78));
                 }
             }
         }

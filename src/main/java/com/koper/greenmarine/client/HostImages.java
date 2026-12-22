@@ -91,4 +91,41 @@ public final class HostImages {
         }
         backend.execute(command);
     }
+
+    /** Generates a full mipmap chain for a 2D Vulkan colour target via linear vkCmdBlitImage. */
+    public static void generateMipmaps(CommandEncoder encoder, GpuTexture texture) {
+        if (texture == null || texture.isClosed()) return;
+        int levels = texture.getMipLevels();
+        if (levels <= 1) return;
+        if (!(encoder instanceof FrontendCommandEncoder frontend) || !(frontend.backend() instanceof VulkanCommandEncoder backend)) return;
+        if (frontend.isInRenderPass()) throw new IllegalStateException("Mipmap generation cannot run inside a render pass");
+        long image = ((VulkanGpuTexture) texture).vkImage();
+        var command = backend.allocateAndBeginTransientCommandBuffer();
+        try (var stack = MemoryStack.stackPush()) {
+            int mipWidth = texture.getWidth(0), mipHeight = texture.getHeight(0);
+            for (int level = 1; level < levels; level++) {
+                int nextWidth = Math.max(1, mipWidth / 2), nextHeight = Math.max(1, mipHeight / 2);
+                var pre = VkMemoryBarrier.calloc(1, stack).sType$Default()
+                    .srcAccessMask(VK_ACCESS_MEMORY_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT)
+                    .dstAccessMask(VK_ACCESS_TRANSFER_READ_BIT | VK_ACCESS_TRANSFER_WRITE_BIT);
+                vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, pre, null, null);
+                var blit = VkImageBlit.calloc(1, stack);
+                blit.srcSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(level - 1).baseArrayLayer(0).layerCount(1);
+                blit.srcOffsets(0).set(0, 0, 0);
+                blit.srcOffsets(1).set(mipWidth, mipHeight, 1);
+                blit.dstSubresource().aspectMask(VK_IMAGE_ASPECT_COLOR_BIT).mipLevel(level).baseArrayLayer(0).layerCount(1);
+                blit.dstOffsets(0).set(0, 0, 0);
+                blit.dstOffsets(1).set(nextWidth, nextHeight, 1);
+                vkCmdBlitImage(command, image, VK_IMAGE_LAYOUT_GENERAL, image, VK_IMAGE_LAYOUT_GENERAL, blit, VK_FILTER_LINEAR);
+                mipWidth = nextWidth; mipHeight = nextHeight;
+            }
+            var post = VkMemoryBarrier.calloc(1, stack).sType$Default()
+                .srcAccessMask(VK_ACCESS_TRANSFER_WRITE_BIT)
+                .dstAccessMask(VK_ACCESS_SHADER_READ_BIT | VK_ACCESS_MEMORY_READ_BIT);
+            vkCmdPipelineBarrier(command, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, 0, post, null, null);
+            int result = vkEndCommandBuffer(command);
+            if (result != VK_SUCCESS) throw new IllegalStateException("Mipmap generation recording failed: " + result);
+        }
+        backend.execute(command);
+    }
 }

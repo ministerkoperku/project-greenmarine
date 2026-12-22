@@ -139,7 +139,7 @@
       "max": 1
     },
     "snow": {
-      "default": 0.65,
+      "default": 0,
       "min": 0,
       "max": 1
     },

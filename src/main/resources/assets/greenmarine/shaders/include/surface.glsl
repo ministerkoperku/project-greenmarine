@@ -20,9 +20,9 @@ bool marineWater(vec2 uv) {
     return false;
 }
 float marineWaterWave(vec2 relativePosition) {
-    // Integer harmonics of 4096 preserve phase when the wrapped camera origin changes.
+    // Subtle vertex bobbing keeps block edges cohesive while fragment waves carry crisp detail.
     vec2 p=relativePosition+SurfaceOrigin.xz;
-    return sin(dot(p,vec2(157.0,47.0))*(6.28318530718/4096.0)+Frame.z*1.25)*.055
-        +sin(dot(p,vec2(-61.0,233.0))*(6.28318530718/4096.0)-Frame.z*.8)*.025;
+    return sin(dot(p,vec2(157.0,47.0))*(6.28318530718/4096.0)+Frame.z*1.15)*.022
+        +sin(dot(p,vec2(-61.0,233.0))*(6.28318530718/4096.0)-Frame.z*.75)*.010;
 }
 #endif

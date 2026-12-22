@@ -3,6 +3,7 @@ package com.koper.greenmarine.development;
 import com.google.gson.GsonBuilder;
 import com.koper.greenmarine.development.iris.*;
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
@@ -63,6 +64,7 @@ public final class IrisProjectExporter {
     public static Result export(IrisSources sources, Path staging) throws IOException {
         var plan = IrisPipelinePlan.parse(sources); var writer = new Output(staging);
         var groups = new ArrayList<Group>(); var programs = new ArrayList<ProgramOutput>(); var fallbacks = new ArrayList<GeometryFallback>();
+        var prepared = prepare(plan, writer);
         int disabled = 0, enabledStages = 0, preprocessed = 0;
         for (var world : plan.worlds()) {
             for (String requested : GEOMETRY_PROGRAMS) world.resolve(requested).ifPresent(p -> fallbacks.add(new GeometryFallback(world.folder(), requested, p.name())));
@@ -76,11 +78,11 @@ public final class IrisProjectExporter {
                     // remain host-dispatched; the list below does not fix their Minecraft draw order.
                     for (var compute : program.computes()) {
                         String name = filename(compute.path());
-                        var group = group(world, program, name, "compute", Map.of(IrisStage.COMPUTE, compute), writer);
+                        var group = prepared.get(new GroupKey(world, program, name, "compute"));
                         groups.add(group); execution.add(group.id());
                     }
                     if (!program.stages().isEmpty()) {
-                        var group = group(world, program, program.name(), "graphics", program.stages(), writer);
+                        var group = prepared.get(new GroupKey(world, program, program.name(), "graphics"));
                         groups.add(group); execution.add(group.id());
                     }
                 }
@@ -94,7 +96,10 @@ public final class IrisProjectExporter {
             else if (group.linked()) { failures++; if (group.optionalIntegration()) optionalFailures++; else coreFailures++; }
         }
         int linked = (int)groups.stream().filter(Group::linked).count();
-        var executable=IrisExecutableExporter.export(sources,plan,groups,(path,text)->writer.write(path,text.getBytes(StandardCharsets.UTF_8)));
+        var executable=IrisExecutableExporter.export(sources,plan,groups,new IrisExecutableExporter.Output() {
+            @Override public void write(String path,String text) throws IOException {writer.write(path,text.getBytes(StandardCharsets.UTF_8));}
+            @Override public void writeBinary(String path,byte[] data) throws IOException {writer.write(path,data);}
+        });
         var coverage = new Coverage(programs.size(), disabled, enabledStages, preprocessed, enabledStages-preprocessed, linked,
             groups.size()-linked, compiled, failures, optionalFailures, coreCompiled, coreFailures, false);
         var document = new Document(1, "greenmarine.iris.conversion-workspace", "iris-source/", "assets/iris_imported/shaders/iris/", coverage,
@@ -112,6 +117,28 @@ public final class IrisProjectExporter {
             + "Native executable manifest: "+executable.executable()+". Runtime verification: false. Native candidates and exact unmet requirements are in `conversion/native/`.\n\n"
             + String.join("\n", executable.diagnostics().stream().map(s -> "- "+s).toList())+"\n";
         return new Result(coverage, report,executable.executable());
+    }
+
+    private record GroupKey(IrisPipelinePlan.World world, IrisPipelinePlan.Program program, String name, String kind) {
+        @Override public boolean equals(Object other) { return other instanceof GroupKey k && k.world == world && k.program == program && k.name.equals(name) && k.kind.equals(kind); }
+        @Override public int hashCode() { return System.identityHashCode(program) * 31 + name.hashCode() + kind.hashCode(); }
+    }
+    /** Program groups only share the synchronized writer, so linking and compiling them runs across cores. */
+    private static Map<GroupKey,Group> prepare(IrisPipelinePlan plan, Output writer) throws IOException {
+        record Task(GroupKey key, Map<IrisStage,IrisPipelinePlan.Stage> stages) {}
+        var tasks = new ArrayList<Task>();
+        for (var world : plan.worlds()) for (var program : world.programs()) if (program.enabled()) {
+            for (var compute : program.computes()) tasks.add(new Task(new GroupKey(world, program, filename(compute.path()), "compute"), Map.of(IrisStage.COMPUTE, compute)));
+            if (!program.stages().isEmpty()) tasks.add(new Task(new GroupKey(world, program, program.name(), "graphics"), program.stages()));
+        }
+        var result = new java.util.concurrent.ConcurrentHashMap<GroupKey,Group>();
+        try {
+            tasks.parallelStream().forEach(task -> {
+                try { result.put(task.key(), group(task.key().world(), task.key().program(), task.key().name(), task.key().kind(), task.stages(), writer)); }
+                catch (IOException error) { throw new UncheckedIOException(error); }
+            });
+        } catch (UncheckedIOException error) { throw error.getCause(); }
+        return result;
     }
 
     private static Group group(IrisPipelinePlan.World world, IrisPipelinePlan.Program program, String name, String kind,
@@ -171,7 +198,7 @@ public final class IrisProjectExporter {
     private static final class Output {
         private final Path root; private long bytes;
         Output(Path root) { this.root=root.toAbsolutePath().normalize(); }
-        void write(String relative, byte[] data) throws IOException {
+        synchronized void write(String relative, byte[] data) throws IOException {
             bytes += data.length; if (bytes>MAX_GENERATED_BYTES) throw new IOException("Generated conversion exceeds 512 MiB");
             Path file=root.resolve(relative).normalize();
             if (!file.startsWith(root)) throw new IOException("Generated asset escapes workspace");

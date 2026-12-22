@@ -128,7 +128,9 @@ vec3 solIrradiance(vec3 n,vec3 geometricNormal,float skylight,float blocklight,f
     vec3 ambient=solAmbient(n)*occlusion;
     // Relief and normal maps shape lighting within each opaque geometric
     // hemisphere; they cannot expose the back of a face to either light.
-    float sunlight=dot(geometricNormal,SurfaceSun.xyz)>0.0?max(dot(n,SurfaceSun.xyz),0.0)*SurfaceSun.w*sunVisibility:0.0;
+    float aboveHorizon=smoothstep(0.0,.035,SurfaceSun.y);
+    float sunFace=smoothstep(0.0,.03,dot(geometricNormal,SurfaceSun.xyz));
+    float sunlight=sunFace*max(dot(n,SurfaceSun.xyz),0.0)*SurfaceSun.w*sunVisibility*aboveHorizon;
     // Keep the moon's geometric horizon independent, including at twilight.
     // Hardware rays trace the moon at night, so its visibility shadows moonlight too.
     float moonlight=dot(geometricNormal,Moon.xyz)>0.0?max(dot(n,Moon.xyz),0.0)*Moon.w*.06*marineParameter(SOL_NIGHT)*sunVisibility:0.0;
@@ -141,7 +143,8 @@ vec3 solIrradiance(vec3 n,float skylight,float blocklight) {return solIrradiance
 // GGX sun highlight with Schlick Fresnel; f0 is per channel so metals tint it.
 vec3 solSunSpecular(vec3 n,vec3 geometricNormal,vec3 view,float roughness,vec3 f0,float visibility) {
     float nl=dot(n,SurfaceSun.xyz);
-    if(dot(geometricNormal,SurfaceSun.xyz)<=0.0 || nl<=0.0 || visibility<=0.0 || SurfaceSun.w<=0.0) return vec3(0);
+    if(dot(geometricNormal,SurfaceSun.xyz)<=0.0 || nl<=0.0 || visibility<=0.0 || SurfaceSun.w<=0.0 || SurfaceSun.y<=0.0) return vec3(0);
+    float horizonFade=smoothstep(0.0,.035,SurfaceSun.y);
     vec3 h=normalize(view+SurfaceSun.xyz);
     float a=max(roughness*roughness,.003),a2=a*a;
     float nh=max(dot(n,h),0.0),d=nh*nh*(a2-1.0)+1.0;
@@ -149,7 +152,7 @@ vec3 solSunSpecular(vec3 n,vec3 geometricNormal,vec3 view,float roughness,vec3 f
     vec3 fresnel=f0+(1.0-f0)*pow(1.0-max(dot(view,h),0.0),5.0);
     float nv=max(dot(n,view),.02),k=a*.5;
     float geometry=nl/(nl*(1.0-k)+k)*nv/(nv*(1.0-k)+k);
-    return solSunColor()*SurfaceSun.w*visibility*min(distribution*geometry/(4.0*nv),16.0)*fresnel;
+    return solSunColor()*SurfaceSun.w*visibility*horizonFade*min(distribution*geometry/(4.0*nv),16.0)*fresnel;
 }
 vec3 solSunSpecular(vec3 n,vec3 view,float roughness,vec3 f0,float visibility) {return solSunSpecular(n,n,view,roughness,f0,visibility);}
 float solPuddle(vec3 p,vec3 n,float skylight) {
@@ -199,13 +202,15 @@ vec3 solSky(vec3 direction,bool clouds) {
     // Overcast skies lose their blue towards a flat grey of similar brightness.
     color=mix(color,vec3(solLuma(color))*vec3(.95,.97,1.0)*.85,smoothstep(.55,1.0,solMood())*.8);
     color=mix(color,solLinear(SkyColor.rgb)*.65*max(day,.08),Environment.y*.65);
-    // Sun disc about 1.5 degrees across, limb darkened; clouds below still cover it.
+    // Sun disc about 1.5 degrees across, limb darkened; soft solar aureole adds cinematic warmth.
     float sunDot=dot(d,SurfaceSun.xyz);
     float disc=smoothstep(.99955,.99975,sunDot)*(.6+.4*smoothstep(.99955,1.0,sunDot));
-    color+=solSunColor()*disc*SurfaceSun.w*40.0*smoothstep(-.02,.02,d.y);
+    float aureole=pow(max(sunDot,0.0),32.0)*.18+pow(max(sunDot,0.0),256.0)*.55;
+    color+=solSunColor()*(disc*40.0+aureole)*SurfaceSun.w*smoothstep(-.02,.02,d.y);
     float moonDot=dot(d,Moon.xyz),phase=(cos(Celestial.x*6.28318530718/8.0)+1.0)*.5;
     float moonDisc=smoothstep(.99972,.9999,moonDot);
-    color+=vec3(.49,.63,.86)*moonDisc*Moon.w*phase*1.8;
+    float moonHalo=pow(max(moonDot,0.0),48.0)*.08;
+    color+=vec3(.49,.63,.86)*(moonDisc*1.8+moonHalo)*Moon.w*phase;
     if(day<.999 && d.y>0.0)color+=solStars(d)*(1.0-day)*smoothstep(0.0,.3,d.y)*(1.0-Environment.y)*marineParameter(SOL_NIGHT);
     if(clouds && d.y>.015 && Dimension.w>.5) {
         float altitude=Environment.x;
@@ -216,15 +221,23 @@ vec3 solSky(vec3 direction,bool clouds) {
         vec2 layer=(SurfaceOrigin.xz+d.xz*lowHeight/elevation)*(16.0/4096.0)+wind;
         float cover=marineParameter(SOL_CLOUDS)+Environment.y*.18+(solMood()-.3)*.75;
         float footprint=lowHeight*angularPixel*(16.0/4096.0)/(elevation*elevation);
-        float low=smoothstep(.67-cover*.36,.83-cover*.36,solCloudLayer(layer,16,footprint));
+        float lowNoise=solCloudLayer(layer,16,footprint);
+        float low=smoothstep(.67-cover*.36,.83-cover*.36,lowNoise);
+        // Directional self-shadowing gives clouds real sunlit tops and cool shaded undersides.
+        float sunSample=solCloudLayer(layer+SurfaceSun.xz*.045,16,footprint);
+        float cloudLit=clamp(.78-(sunSample-lowNoise)*2.4,.22,1.15);
         vec2 upper=(SurfaceOrigin.xz+d.xz*highHeight/elevation)*(8.0/4096.0)-wind*.36;
         float highFootprint=highHeight*angularPixel*(8.0/4096.0)/(elevation*elevation);
         float high=smoothstep(.58,.8,solCloudLayer(upper+vec2(91,37),8,highFootprint))*.35;
         float opacity=clamp(low+high,0.0,.96)*smoothstep(.015,.09,d.y);
-        // Lit by the (possibly red) sun plus sky light from above.
-        vec3 cloud=solSunColor()*.42+solAtmosphere(vec3(0,1,0))*.9+vec3(.012,.016,.028)*marineParameter(SOL_NIGHT)*(1.0-day);
-        cloud*=1.0-Environment.y*.58;
-        cloud+=solSunColor()*pow(max(dot(d,SurfaceSun.xyz),0.0),8.0)*SurfaceSun.w*.35;
+        vec3 skyTop=solAtmosphere(vec3(0,1,0));
+        vec3 cloudBase=skyTop*mix(.52,.92,cloudLit)+vec3(.010,.015,.028)*marineParameter(SOL_NIGHT)*(1.0-day);
+        vec3 cloudSun=solSunColor()*mix(.18,.68,cloudLit);
+        vec3 cloud=(cloudBase+cloudSun)*(1.0-Environment.y*.55);
+        // Silver lining along cloud rims facing the sun or moon.
+        float silver=pow(max(sunDot,0.0),10.0)*(.45+.55*(1.0-low*.65))*SurfaceSun.w;
+        cloud+=solSunColor()*silver*.65;
+        cloud+=vec3(.38,.52,.78)*pow(max(moonDot,0.0),14.0)*Moon.w*phase*.25*(1.0-day);
         color=mix(color,cloud,opacity);
     }
     color+=vec3(.5,.58,.7)*Climate.z;

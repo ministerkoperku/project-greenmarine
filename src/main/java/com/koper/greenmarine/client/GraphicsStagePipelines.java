@@ -69,7 +69,10 @@ public final class GraphicsStagePipelines {
                 info.pStages(stages);
                 if(c.build.patchVertices()>0) {
                     info.pInputAssemblyState().topology(VK_PRIMITIVE_TOPOLOGY_PATCH_LIST);
-                    info.pTessellationState(VkPipelineTessellationStateCreateInfo.calloc(stack).sType$Default().patchControlPoints(c.build.patchVertices()));
+                    // GLSL evaluation stages are written for OpenGL's lower-left domain; Vulkan's default
+                    // upper-left origin reverses their winding and culls every front face.
+                    var origin=VkPipelineTessellationDomainOriginStateCreateInfo.calloc(stack).sType$Default().domainOrigin(VK_TESSELLATION_DOMAIN_ORIGIN_LOWER_LEFT);
+                    info.pTessellationState(VkPipelineTessellationStateCreateInfo.calloc(stack).sType$Default().pNext(origin).patchControlPoints(c.build.patchVertices()));
                 }
                 int result;
                 try {

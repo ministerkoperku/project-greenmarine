@@ -17,7 +17,9 @@ import java.util.*;
  */
 public final class PackCompute {
     private record Image(PackResources.Image spec, GpuTexture texture, GpuTextureView view) {}
+    private record CustomTexture(PackResources.Texture spec, GpuTexture texture, GpuTextureView view) {}
     private static final Map<String, Image> IMAGES = new LinkedHashMap<>();
+    private static final Map<String, CustomTexture> TEXTURES = new LinkedHashMap<>();
     private static final Map<String, GpuBuffer> BUFFERS = new LinkedHashMap<>();
     private static final Map<String, ComputeBackend.Pipeline> PIPELINES = new HashMap<>();
     private static final Map<String,Map<String,UniformAbi.Block>> UNIFORM_ABI=new HashMap<>();
@@ -31,10 +33,11 @@ public final class PackCompute {
 
     static GpuFormat format(PackResources.Format format) {
         return switch (format) {
-            case RGBA8 -> GpuFormat.RGBA8_UNORM; case RGBA16F -> GpuFormat.RGBA16_FLOAT; case RGBA32F -> GpuFormat.RGBA32_FLOAT;
+            case RGBA8 -> GpuFormat.RGBA8_UNORM; case RGBA16 -> GpuFormat.RGBA16_UNORM; case RGBA16F -> GpuFormat.RGBA16_FLOAT; case RGBA32F -> GpuFormat.RGBA32_FLOAT;
+            case R8 -> GpuFormat.R8_UNORM; case RG8 -> GpuFormat.RG8_UNORM; case R16 -> GpuFormat.R16_UNORM; case RG16 -> GpuFormat.RG16_UNORM;
             case R32F -> GpuFormat.R32_FLOAT; case RG32F -> GpuFormat.RG32_FLOAT; case R16F -> GpuFormat.R16_FLOAT; case RG16F -> GpuFormat.RG16_FLOAT;
             case R32UI -> GpuFormat.R32_UINT; case RG32UI -> GpuFormat.RG32_UINT; case RGBA32UI -> GpuFormat.RGBA32_UINT;
-            case R11G11B10F -> GpuFormat.RG11B10_FLOAT;
+            case R11G11B10F -> GpuFormat.RG11B10_FLOAT; case RGB10_A2 -> GpuFormat.RGB10A2_UNORM;
         };
     }
     private static boolean integer(PackResources.Format format) {
@@ -94,6 +97,54 @@ public final class PackCompute {
         newlyCleared.clear();clearEpoch=epoch;frameBegun=true;
     }
 
+    static void prepareTextures(PackCatalog.LoadedPack pack, CommandEncoder encoder) {
+        var resources = pack.definition().resources();
+        if (resources.textures().isEmpty()) {
+            if (!TEXTURES.isEmpty()) { TEXTURES.values().forEach(t -> { t.view().close(); t.texture().close(); }); TEXTURES.clear(); }
+            return;
+        }
+        var device = RenderSystem.getDevice();
+        var pending = new ArrayList<Map.Entry<String, PackResources.Texture>>();
+        for (var entry : resources.textures().entrySet()) {
+            var existing = TEXTURES.get(entry.getKey());
+            if (existing != null && existing.spec().equals(entry.getValue())) continue;
+            if (existing != null) { existing.view().close(); existing.texture().close(); TEXTURES.remove(entry.getKey()); }
+            pending.add(entry);
+        }
+        if (!pending.isEmpty()) {
+            // Decode large custom PNG textures in parallel off the render thread before GPU upload.
+            var decodedMap = new java.util.concurrent.ConcurrentHashMap<String, com.mojang.blaze3d.platform.NativeImage>();
+            try {
+                pending.parallelStream().forEach(entry -> {
+                    byte[] png = pack.textures().get(entry.getKey());
+                    if (png == null || png.length == 0) throw new IllegalArgumentException("Missing custom texture bytes: " + entry.getKey());
+                    try {
+                        decodedMap.put(entry.getKey(), com.mojang.blaze3d.platform.NativeImage.read(new java.io.ByteArrayInputStream(png)));
+                    } catch (java.io.IOException error) {
+                        throw new IllegalArgumentException("Unable to decode custom texture " + entry.getKey() + ": " + error.getMessage(), error);
+                    }
+                });
+                for (var entry : pending) {
+                    try (var decoded = decodedMap.remove(entry.getKey())) {
+                        var texture = device.createTexture("GreenMarine pack texture " + entry.getKey(),
+                            GpuTexture.USAGE_TEXTURE_BINDING | GpuTexture.USAGE_COPY_DST, GpuFormat.RGBA8_UNORM,
+                            decoded.getWidth(), decoded.getHeight(), 1, 1);
+                        encoder.writeToTexture(texture, decoded);
+                        TEXTURES.put(entry.getKey(), new CustomTexture(entry.getValue(), texture, device.createTextureView(texture)));
+                    }
+                }
+            } finally {
+                decodedMap.values().forEach(com.mojang.blaze3d.platform.NativeImage::close);
+            }
+        }
+        TEXTURES.entrySet().removeIf(e -> {
+            if (resources.textures().containsKey(e.getKey())) return false;
+            e.getValue().view().close(); e.getValue().texture().close(); return true;
+        });
+    }
+    public static GpuTextureView texture(String name) { var tex = TEXTURES.get(name); return tex == null ? null : tex.view(); }
+    public static PackResources.Texture textureSpec(String name) { var tex = TEXTURES.get(name); return tex == null ? null : tex.spec(); }
+
     public static GpuBuffer buffer(String name) { return BUFFERS.get(name); }
     public static GpuTextureView image(String name) { var image = IMAGES.get(name); return image == null ? null : image.view(); }
     static boolean integerImage(String name) { var image = IMAGES.get(name); return image != null && integer(image.spec().format()); }
@@ -145,12 +196,18 @@ public final class PackCompute {
                 }
                 case SAMPLED_TEXTURE -> {
                     var view = inputs.containsKey(name) ? inputs.get(name) : builtins.containsKey(name) ? builtins.get(name) : image(name);
+                    if (view == null) view = texture(name);
                     if (view == null) throw new IllegalArgumentException(pass.name() + ": sampler " + name + " is not a builtin, input or pack image");
                     HostImages.requireDimensions(name, slot.dimensions(), view.texture());
-                    if (!inputs.containsKey(name) && !builtins.containsKey(name)) sampled.add(name);
+                    if (!inputs.containsKey(name) && !builtins.containsKey(name) && texture(name) == null) sampled.add(name);
                     boolean nearest = name.equals("DepthSampler") || integerImage(name)
                         || com.koper.greenmarine.api.pack.PackDepthSource.named(pass.inputs().get(name))!=null;
-                    var sampler = (VulkanGpuSampler) RenderSystem.getSamplerCache().getClampToEdge(nearest ? FilterMode.NEAREST : FilterMode.LINEAR);
+                    var texSpec = textureSpec(pass.inputs().getOrDefault(name, name));
+                    if (texSpec != null) nearest = !texSpec.linear();
+                    var filter = nearest ? FilterMode.NEAREST : FilterMode.LINEAR;
+                    var sampler = (VulkanGpuSampler) (texSpec != null && texSpec.repeat()
+                        ? RenderSystem.getSamplerCache().getRepeat(filter)
+                        : RenderSystem.getSamplerCache().getClampToEdge(filter));
                     yield new ComputeBackend.SampledImage(((VulkanGpuTextureView) view).vkImageView(), sampler.vkSampler());
                 }
             });
@@ -171,7 +228,7 @@ public final class PackCompute {
         return new int[]{Integer.parseInt(parts[0]), Integer.parseInt(parts[1]), Integer.parseInt(parts[2])};
     }
     /** Pack buffers/images for raster passes; names the shader doesn't declare are ignored by the host. */
-    static void bindRaster(com.mojang.renderpearl.api.commands.RenderPass pass) {
+    public static void bindRaster(com.mojang.renderpearl.api.commands.RenderPass pass) {
         if (declared == null) return;
         BUFFERS.forEach((name, buffer) -> pass.setUniform(name, buffer.slice()));
         var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
@@ -181,6 +238,7 @@ public final class PackCompute {
 
     private static void closeResources() {
         IMAGES.values().forEach(image -> { image.view().close(); image.texture().close(); }); IMAGES.clear();
+        TEXTURES.values().forEach(tex -> { tex.view().close(); tex.texture().close(); }); TEXTURES.clear();
         BUFFERS.values().forEach(GpuBuffer::close); BUFFERS.clear();
         declared = null; width = height = 0;
         newlyCleared.clear();frameBegun=false;clearEpoch=0;

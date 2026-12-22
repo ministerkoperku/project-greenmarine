@@ -55,7 +55,7 @@ class IrisNativeResourcesTest {
         assertEquals(true,passes.get(1).flips().get("colortex3"));
         assertEquals(Set.of("colortex3"),passes.getFirst().mipmaps());
         assertTrue(result.diagnostics().stream().anyMatch(d->d.code().equals("SUPPRESSED_TARGET_FLIP")));
-        assertTrue(result.diagnostics().stream().anyMatch(d->d.code().equals("TARGET_MIPMAPS")));
+        assertTrue(root(result).targets().getAsJsonObject("colortex3").get("mipmaps").getAsBoolean());
     }
     @Test void imagesKeepDimensionsSamplerAliasAndClearRequirement() throws Exception {
         var result=IrisNativeResources.compile(plan("""
@@ -138,10 +138,9 @@ class IrisNativeResourcesTest {
         assertEquals(Map.of(0,"colortex0"),root(result).passes().getFirst().outputs());
         assertEquals(Set.of("colortex0"),root(result).targets().keySet());
     }
-    @Test void explicitTargetsWithoutMatchingFragmentOutputsRemainUnresolved() throws Exception {
+    @Test void explicitTargetsBindDeclaredFragmentOutputsCompacted() throws Exception {
         var result=IrisNativeResources.compile(plan("","composite.fsh",fragment("/* RENDERTARGETS: 2,3 */")));
-        assertFalse(result.complete());
-        assertTrue(result.diagnostics().stream().anyMatch(d->d.code().equals("FRAGMENT_OUTPUT_MISMATCH")));
+        assertTrue(result.complete(),result.diagnostics().toString());
         assertEquals(Map.of(0,"colortex2"),root(result).passes().getFirst().outputs());
     }
     @Test void realLinkerDescriptorOffsetResolvesOriginalIrisSsboBinding() throws Exception {

@@ -1,0 +1,162 @@
+package com.koper.scene;
+
+import com.google.gson.*;
+import net.minecraft.client.Minecraft;
+import net.minecraft.client.Screenshot;
+import java.nio.file.*;
+import java.util.Arrays;
+
+/**
+ * Replays identical scenes for A/B comparison. Depends on vanilla only, so the same code drives
+ * the real Iris (with GreenMarine disabled) and GreenMarine running the converted pack.
+ */
+public final class SceneRunner {
+    private static final Path OUTPUT = Path.of(System.getProperty("scene.output", "scene-output"));
+    private static JsonObject script;
+    private static JsonArray scenes;
+    private static final JsonObject REPORT = new JsonObject();
+    private static int index = -1, ticks, warmup;
+    private static boolean measuring, done;
+    private static volatile boolean captured;
+    private static long last, started = System.nanoTime();
+    private static final long[] TIMES = new long[1 << 20];
+    private static int count;
+
+    public static void frame() {
+        long now = System.nanoTime();
+        if (measuring && last != 0 && count < TIMES.length) TIMES[count++] = now - last;
+        last = now;
+    }
+
+    public static void tick(Minecraft client) {
+        if (done) return;
+        try {
+            step(client);
+        } catch (Throwable failure) {
+            failure.printStackTrace();
+            REPORT.addProperty("error", failure.toString());
+            finish(client);
+        }
+    }
+
+    private static void step(Minecraft client) throws Exception {
+        if (script == null) {
+            script = JsonParser.parseString(Files.readString(Path.of(System.getProperty("scene.script")))).getAsJsonObject();
+            scenes = script.getAsJsonArray("scenes");
+            Files.createDirectories(OUTPUT);
+        }
+        if ((System.nanoTime() - started) / 1_000_000_000L > script.get("timeout").getAsLong()) throw new IllegalStateException("Scene run timed out");
+        client.options.pauseOnLostFocus = false;
+        if (client.level == null || client.player == null || client.getSingleplayerServer() == null) return;
+        if (client.gui.screen() != null) client.gui.setScreen(null);
+        client.player.input = new net.minecraft.client.player.ClientInput();
+        if (index < 0) {
+            if (warmup++ == 0) {
+                client.options.enableVsync().set(false);
+                client.options.framerateLimit().set(260);
+                client.getWindow().setWindowed(script.get("width").getAsInt(), script.get("height").getAsInt());
+                script.getAsJsonArray("setup").forEach(c -> command(client, c.getAsString()));
+            }
+            if (warmup > 40) begin(client, 0);
+            return;
+        }
+        var scene = scenes.get(index).getAsJsonObject();
+        ticks++;
+        hold(client, scene);
+        int settle = scene.has("settle") ? scene.get("settle").getAsInt() : 160;
+        int measure = scene.has("measure") ? scene.get("measure").getAsInt() : 100;
+        if (ticks == settle) { captured = false; capture(client, scene.get("name").getAsString()); }
+        if (ticks <= settle) return;
+        if (!captured) { ticks = settle; return; }
+        // The readback stall must not land in the measured window.
+        if (ticks == settle + 10) { count = 0; last = 0; measuring = true; }
+        if (ticks == settle + 10 + measure) {
+            measuring = false;
+            record(scene.get("name").getAsString(), client);
+            if (index + 1 < scenes.size()) begin(client, index + 1);
+            else finish(client);
+        }
+    }
+
+    private static void begin(Minecraft client, int next) {
+        index = next;
+        ticks = 0;
+        var scene = scenes.get(next).getAsJsonObject();
+        if (scene.has("commands")) scene.getAsJsonArray("commands").forEach(c -> command(client, c.getAsString()));
+        var p = scene.getAsJsonArray("pos");
+        command(client, "tp @a " + p.get(0) + " " + p.get(1) + " " + p.get(2) + " " + p.get(3) + " " + p.get(4));
+        hud(client, !scene.has("gui") || !scene.get("gui").getAsBoolean());
+    }
+
+    /** Pins the exact view so both renderers see the same camera even after interpolation. */
+    private static void hold(Minecraft client, JsonObject scene) {
+        if (ticks < 20) return;
+        var p = scene.getAsJsonArray("pos");
+        float spin = scene.has("spin") && measuring ? scene.get("spin").getAsFloat() * (ticks % 1000) : 0;
+        var player = client.player;
+        player.setDeltaMovement(0, 0, 0);
+        player.setYRot(p.get(3).getAsFloat() + spin);
+        player.setXRot(p.get(4).getAsFloat());
+        player.setYHeadRot(player.getYRot());
+    }
+
+    private static void hud(Minecraft client, boolean hidden) {
+        try {
+            var field = client.gui.hud.getClass().getDeclaredField("isHidden");
+            field.setAccessible(true);
+            field.setBoolean(client.gui.hud, hidden);
+        } catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
+    }
+
+    private static void command(Minecraft client, String text) {
+        var server = client.getSingleplayerServer();
+        server.execute(() -> server.getCommands().performPrefixedCommand(server.createCommandSourceStack(), text));
+    }
+
+    private static void capture(Minecraft client, String name) {
+        Screenshot.takeScreenshot(client.gameRenderer.mainRenderTarget(), image -> {
+            try (image) {
+                image.writeToFile(OUTPUT.resolve(name + ".png"));
+            } catch (Exception error) {
+                error.printStackTrace();
+            } finally {
+                captured = true;
+            }
+        });
+    }
+
+    private static void record(String name, Minecraft client) {
+        long[] times = Arrays.copyOf(TIMES, count);
+        Arrays.sort(times);
+        var out = new JsonObject();
+        if (count > 0) {
+            double total = Arrays.stream(times).sum() / 1e9;
+            out.addProperty("frames", count);
+            out.addProperty("fps", round(count / total));
+            out.addProperty("low1", low(times, .01));
+            out.addProperty("low01", low(times, .001));
+            out.addProperty("medianMs", round(times[count / 2] / 1e6));
+            out.addProperty("maxMs", round(times[count - 1] / 1e6));
+        }
+        out.addProperty("size", client.getWindow().getWidth() + "x" + client.getWindow().getHeight());
+        REPORT.add(name, out);
+        System.out.println("SCENE " + name + " " + out);
+    }
+    private static double low(long[] sorted, double fraction) {
+        int n = Math.max(1, (int)(sorted.length * fraction));
+        long sum = 0;
+        for (int i = 0; i < n; i++) sum += sorted[sorted.length - 1 - i];
+        return round(1e9 * n / sum);
+    }
+    private static double round(double value) { return Math.round(value * 100) / 100.0; }
+
+    private static void finish(Minecraft client) {
+        done = true;
+        try {
+            Files.writeString(OUTPUT.resolve("scenes.json"), new GsonBuilder().setPrettyPrinting().create().toJson(REPORT) + "\n");
+        } catch (Exception error) {
+            error.printStackTrace();
+        }
+        client.stop();
+    }
+}

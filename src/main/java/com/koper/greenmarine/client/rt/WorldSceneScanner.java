@@ -130,8 +130,14 @@ public final class WorldSceneScanner {
             add(client,state,part.getQuads(null),x,y,z,scale,mask,state.getLightEmission());
             for(var face:FACES) {
                 if((mask&1<<face.ordinal())==0)continue;
-                if(neighborCull && state.isSolidRender() && client.level.getBlockState(neighbor.set(position.getX()+face.getStepX(),
-                    position.getY()+face.getStepY(),position.getZ()+face.getStepZ())).isSolidRender())continue;
+                if(neighborCull) {
+                    var neighborState=client.level.getBlockState(neighbor.set(position.getX()+face.getStepX(),
+                        position.getY()+face.getStepY(),position.getZ()+face.getStepZ()));
+                    if((state.isSolidRender() && neighborState.isSolidRender())
+                        || state.skipRendering(neighborState,face)
+                        || (state.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock
+                            && neighborState.getBlock() instanceof net.minecraft.world.level.block.LeavesBlock))continue;
+                }
                 add(client,state,part.getQuads(face),x,y,z,scale,mask,state.getLightEmission());
             }
         }

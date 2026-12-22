@@ -71,9 +71,26 @@ public final class HeightField implements AutoCloseable {
         }
         if(dirty) {
             var bytes=image.getPixelBytes();
-            for(int i=0;i<heights.length;i++) {
-                int value=heights[i];
-                bytes.put(i*4,(byte)value).put(i*4+1,(byte)(value>>8)).put(i*4+2,(byte)(value>>16)).put(i*4+3,(byte)(value>>>24==0?0:255));
+            // Filter isolated 1x1 spikes (bare tree trunks in MOTION_BLOCKING_NO_LEAVES) so distant
+            // heightfield shadows represent real mountains/cliffs instead of blocky 1-block lines.
+            for(int z=0;z<SIZE;z++) {
+                int zUp=Math.floorMod(z-1,SIZE)*SIZE, zMid=z*SIZE, zDown=Math.floorMod(z+1,SIZE)*SIZE;
+                for(int x=0;x<SIZE;x++) {
+                    int i=zMid+x;
+                    int value=heights[i];
+                    if((value>>>24)!=0) {
+                        int h=value&0xFFFF;
+                        int tag=(value>>>16)&0xFF;
+                        int xL=Math.floorMod(x-1,SIZE), xR=Math.floorMod(x+1,SIZE);
+                        int n0=heights[zMid+xL], n1=heights[zMid+xR], n2=heights[zUp+x], n3=heights[zDown+x];
+                        if((n0>>>24)!=0 && (n1>>>24)!=0 && (n2>>>24)!=0 && (n3>>>24)!=0
+                            && ((n0>>>16)&0xFF)==tag && ((n1>>>16)&0xFF)==tag && ((n2>>>16)&0xFF)==tag && ((n3>>>16)&0xFF)==tag) {
+                            int maxNeighbor=Math.max(Math.max(n0&0xFFFF,n1&0xFFFF),Math.max(n2&0xFFFF,n3&0xFFFF));
+                            if(h>maxNeighbor+2) value=(maxNeighbor)|(tag<<16)|(1<<24);
+                        }
+                    }
+                    bytes.put(i*4,(byte)value).put(i*4+1,(byte)(value>>8)).put(i*4+2,(byte)(value>>16)).put(i*4+3,(byte)(value>>>24==0?0:255));
+                }
             }
             encoder.writeToTexture(texture,image);dirty=false;
         }

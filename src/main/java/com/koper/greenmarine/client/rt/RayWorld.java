@@ -55,6 +55,7 @@ public final class RayWorld {
             long requestedRevision,long publishedRevision,int pendingSections,int x,int y,int z,long packNanos,
             long prepareNanos,long publishNanos,long busyCount,long discarded,WorldSceneScanner.Metrics scanner,long[] nativeStats) {}
     private static SceneInfo scene;
+    private static SceneBounds targetBounds;
     private static ScenePreparation<Prepared> preparation;
     private static Prepared prepared;
     private static Long requestedContent;
@@ -139,9 +140,12 @@ public final class RayWorld {
     /** Extract live models only here; immutable packing/native allocation run on the worker. */
     private static void updateScene(Minecraft client) {
         var camera=client.gameRenderer.mainCamera().position();
-        var bounds=SceneBounds.around((int)Math.floor(camera.x),(int)Math.floor(camera.y),(int)Math.floor(camera.z));
-        SCAN.retarget(bounds,camera.x,camera.y,camera.z);
-        long started=System.nanoTime();SCAN.step(client,8192,1_000_000);scanNanos+=System.nanoTime()-started;
+        targetBounds=SceneBounds.retarget(targetBounds,(int)Math.floor(camera.x),(int)Math.floor(camera.y),(int)Math.floor(camera.z));
+        SCAN.retarget(targetBounds,camera.x,camera.y,camera.z);
+        long started=System.nanoTime();
+        int scanBlocks=SCAN.boundsReadyPending()>0?16384:4096;
+        long scanBudget=SCAN.boundsReadyPending()>0?2_000_000L:500_000L;
+        SCAN.step(client,scanBlocks,scanBudget);scanNanos+=System.nanoTime()-started;
         laggingScene(camera.x,camera.y,camera.z);
         if(nativeRt.asyncAvailable()) {
             if(preparation==null)preparation=new ScenePreparation<>();
@@ -364,8 +368,14 @@ public final class RayWorld {
             FRAME.putFloat(268,indoor()).putFloat(272,w).putFloat(276,h).putFloat(284,volumetricSteps());FRAME.position(0).limit(320);
             lease=beginSubmission();
             if(lease<0){
-                surfaceDetail="RT submission slots busy; raster surface fallback";
-                if(++surfaceSkipStreak==30 || hadPlayerShadow && surfaceSkipStreak==1)
+                surfaceDetail="RT submission slots busy; reusing previous surface trace";
+                surfaceSkipStreak++;
+                // Keep the previous valid RT output for up to 3 frames so transient slot contention
+                // does not flash every shadow off for a single frame.
+                if(surfaceSkipStreak<=3 && surfaceColor!=null && surfaceWidth==w && surfaceHeight==h) {
+                    surfaceReady=true;playerShadowTraced=hadPlayerShadow;
+                }
+                if(surfaceSkipStreak==30 || hadPlayerShadow && surfaceSkipStreak==1)
                     GreenMarine.LOGGER.info("Surface RT skipped {} frame(s) in a row: submission slots busy (scene publications={}, pending sections={})",
                         surfaceSkipStreak,generation,SCAN.boundsReadyPending());
                 return;
@@ -428,15 +438,23 @@ public final class RayWorld {
     }
     /** Shadow rays per camera ray for volumetric sunlight; packs opt in with a positive `volumetric` parameter. */
     private static float indoor;
-    /** 0 under open sky, 1 with no sky light at the camera; eased so doorways do not pop. */
+    /** 0 under open sky, 1 inside enclosed spaces; samples a small neighborhood so walking into a sunbeam does not turn it off. */
     private static float indoor() {
         var client=Minecraft.getInstance();
         if(client.level==null)return indoor;
         var camera=client.gameRenderer.mainCamera().position();
-        // Only real enclosure counts: under trees or in tall grass sky light is 12..14, which made
-        // sunlit outdoor air dense and the fog vanish a few blocks higher.
-        int sky=client.level.getBrightness(net.minecraft.world.level.LightLayer.SKY,BlockPos.containing(camera));
-        float target=1f-Math.clamp((sky-3)/7f,0f,1f);
+        var center=BlockPos.containing(camera);
+        int sum=client.level.getBrightness(net.minecraft.world.level.LightLayer.SKY,center);
+        int samples=1;
+        // Include surrounding blocks 4m out: standing inside a skylight shaft in a cave/room still
+        // sees dark neighbors and keeps the volumetric sunbeam visible as the player walks into it.
+        int[][] offsets={{4,0},{-4,0},{0,4},{0,-4}};
+        for(var offset:offsets) {
+            sum+=client.level.getBrightness(net.minecraft.world.level.LightLayer.SKY,center.offset(offset[0],0,offset[1]));
+            samples++;
+        }
+        float avgSky=sum/(float)samples;
+        float target=1f-Math.clamp((avgSky-3f)/8f,0f,1f);
         indoor+=(target-indoor)*.05f;
         return Math.clamp(indoor,0f,1f);
     }
@@ -490,7 +508,7 @@ public final class RayWorld {
         generation=submittedGeneration=lastPublishNanos=lastSubmitNanos=packNanos=prepareNanos=publishNanos=busyCount=discarded=0;
         if(nativeRt!=null && initialized) nativeRt.resetScene();
         laggingSince=0;surfaceSkipStreak=0;
-        scene=null;ready=reported=surfaceReady=surfaceFailed=frameReady=playerShadowTraced=surfaceLightsActive=false;SurfaceLights.reset();surfaceFrames=0;SURFACE_CPU.clear();closeSurfaceTargets();
+        scene=null;targetBounds=null;ready=reported=surfaceReady=surfaceFailed=frameReady=playerShadowTraced=surfaceLightsActive=false;SurfaceLights.reset();surfaceFrames=0;SURFACE_CPU.clear();closeSurfaceTargets();
         if(surfaceMetadata!=null)surfaceMetadata.close();surfaceMetadata=null;if(surfaceGpu!=null)surfaceGpu.close();surfaceGpu=null;surfaceDetail="Surface rays have not submitted";failed=false;frames=scanNanos=buildNanos=0;CPU.clear();closeTargets();
         detail=initialized?"Hardware pipeline initialized; waiting for a world scene":"Hardware RT has not initialized";
         if(gpu!=null) gpu.close();gpu=null;

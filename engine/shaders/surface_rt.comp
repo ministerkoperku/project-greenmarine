@@ -190,7 +190,7 @@ void main() {
     uint i=p.y*width+p.x,count=width*height;
     // extra.w: 1 + indoor factor (Camera.w); readers clamp it to 1 as the written flag.
     vec4 lighting=vec4(0),reflection=vec4(0),extra=vec4(1,0,0,1.0+clamp(Camera.w,0.0,1.0));
-    float open=4.0;
+    float open=12.0;
     vec3 pos=vec3(0),normal=vec3(0),diffuseBounce=vec3(0);
     if(inside) {
         ivec2 captureSize=textureSize(SurfaceNormal,0);
@@ -238,12 +238,15 @@ void main() {
             if(lightInfo.x>0u && lightRange>0.0) lighting.rgb+=tracedBlockLight(pos,normal)*lightRange;
             if(Options.y>0.0) {
                 open=0.0;
-                for(int j=0;j<4;j++) {
-                    vec3 bounce=marineDiffuseDirection(normal,j);
-                    Hit secondary=trace(pos+normal*.035,bounce,12.0);
-                    // Local occlusion: geometry within six blocks darkens ambient light.
-                    open+=secondary.found?clamp(secondary.distance/6.0,0.0,1.0):1.0;
-                    if(secondary.found) {
+                // 12 hemisphere directions eliminate sharp crossing AO/GI stripes.
+                // Rays 0..7 also gather GI bounce; rays 8..11 are short-range contact AO rays.
+                for(int j=0;j<12;j++) {
+                    vec3 bounce=marineDiffuseDirection(normal,j,12);
+                    float maxReach=j<8?12.0:1.75;
+                    Hit secondary=trace(pos+normal*.035,bounce,maxReach);
+                    // Tight 1.75-block contact occlusion prevents dark blotches on exposed vertical faces.
+                    open+=secondary.found?clamp(secondary.distance/1.75,0.0,1.0):1.0;
+                    if(j<8 && secondary.found) {
                         vec3 secondaryPos=pos+normal*.035+bounce*secondary.distance;
                         vec3 secondaryNormal=hitNormal(secondary,bounce);
                         // Direct sun and emission only: the flat sky ambient on every hit lit enclosed
@@ -256,7 +259,7 @@ void main() {
                     // A miss is unknown beyond the finite scene, not visible sky. Terrain
                     // already supplies ambient using the surface's Minecraft sky light.
                 }
-                diffuseBounce*=Options.y*.25;
+                diffuseBounce*=Options.y*.125;
             }
             int materialClass=int(floor(albedoMaterial.a+.001));
             // Ordinary opaque materials do not consume reflection outputs.
@@ -280,7 +283,7 @@ void main() {
     // filters GI/AO across the complete image; clamping a neighbourhood inside
     // an 8x8 workgroup shifted it by two texels and drew crawling tile seams.
     lighting.rgb+=diffuseBounce;
-    extra.x=open*.25;
+    extra.x=open/12.0;
     if(!inside) return;
     pixels[i*2]=packHalf2x16(lighting.xy);pixels[i*2+1]=packHalf2x16(lighting.zw);
     uint reflectionBase=(count*2+3)&~3u;

@@ -6,13 +6,33 @@ import java.util.*;
 
 /** Generic host terrain routing and option-selected material rules. No pack-name special cases. */
 public final class IrisNativeTerrain {
-    public static final Map<String,String> REQUESTS;
+    public static final Map<String,String> REQUESTS,SHADOW_REQUESTS;
     static {
         var requests=new LinkedHashMap<String,String>();
-        requests.put("minecraft:pipeline/solid_terrain","gbuffers_terrain_solid");
-        requests.put("minecraft:pipeline/cutout_terrain","gbuffers_terrain_cutout");
-        requests.put("minecraft:pipeline/translucent_terrain","gbuffers_water");
+        requests.put("minecraft:pipeline/solid_terrain_multidraw","gbuffers_terrain_solid");
+        requests.put("minecraft:pipeline/cutout_terrain_multidraw","gbuffers_terrain_cutout");
+        requests.put("minecraft:pipeline/translucent_terrain_multidraw","gbuffers_water");
         REQUESTS=Collections.unmodifiableMap(requests);
+        var shadow=new LinkedHashMap<String,String>();
+        shadow.put("minecraft:pipeline/solid_terrain_multidraw","shadow_solid");
+        shadow.put("minecraft:pipeline/cutout_terrain_multidraw","shadow_cutout");
+        shadow.put("minecraft:pipeline/translucent_terrain_multidraw","shadow_water");
+        SHADOW_REQUESTS=Collections.unmodifiableMap(shadow);
+    }
+    /** Iris's own defaults per terrain layer; alphaTest.<program> in shaders.properties overrides them. */
+    public static IrisTerrainAdapter.Draw draw(IrisPipelinePlan plan,String program,String pipeline,boolean shadow) {
+        boolean cutout=pipeline.contains("cutout"),translucent=pipeline.contains("translucent");
+        Float alpha=alphaTest(plan.renderSettings().get("alphaTest."+program),cutout?Float.valueOf(.5f):translucent?Float.valueOf(.1f):null);
+        // Iris draws the whole opaque shadow group in its solid phase.
+        int stage=translucent?17:cutout && !shadow?10:8;
+        return new IrisTerrainAdapter.Draw(true,alpha,Map.of("renderStage",Integer.toString(stage),"alphaTestRef",Float.toString(alpha==null?0f:alpha)));
+    }
+    static Float alphaTest(String property,Float fallback) {
+        if(property==null)return fallback;
+        String[] parts=property.strip().split("\\s+");
+        if(parts[0].equalsIgnoreCase("off") || parts[0].equalsIgnoreCase("false") || parts[0].equalsIgnoreCase("ALWAYS"))return null;
+        if(parts.length==2 && parts[0].equalsIgnoreCase("GREATER"))return Float.parseFloat(parts[1]);
+        throw new IllegalArgumentException("Unsupported alpha test: "+property);
     }
     private IrisNativeTerrain() {}
     public static JsonObject capture(IrisSources sources,IrisPipelinePlan plan,List<String> diagnostics) {
@@ -20,28 +40,62 @@ public final class IrisNativeTerrain {
             .flatMap(p->p.stages().values().stream()).anyMatch(s->s.kind()==IrisStage.VERTEX && java.util.regex.Pattern.compile("\\bmc_Entity\\b").matcher(s.preprocessedText()).find()))
             diagnostics.add("LEGACY_MATERIAL_DEFAULTS: missing block.properties requires the legacy Iris material map; an intentionally empty file is distinct");
         var selected=new LinkedHashMap<String,String>();
-        for(String line:new MiniPreprocessor(plan.optionMacros()).process(sources.text("block.properties").orElse(""))) {
-            String text=line.strip();if(text.isEmpty() || text.startsWith("#") || text.startsWith("!"))continue;
+        var logicalLines=new ArrayList<String>();
+        var current=new StringBuilder();
+        boolean continuing=false;
+        for(String raw:new MiniPreprocessor(plan.optionMacros()).process(sources.text("block.properties").orElse(""))) {
+            String stripped=raw.strip();
+            if(!continuing && (stripped.isEmpty() || stripped.startsWith("#") || stripped.startsWith("!")))continue;
+            if(stripped.endsWith("\\")) {
+                current.append(' ').append(stripped,0,stripped.length()-1);
+                continuing=true;
+            } else {
+                current.append(' ').append(stripped);
+                logicalLines.add(current.toString().strip());
+                current.setLength(0);
+                continuing=false;
+            }
+        }
+        if(current.length()>0)logicalLines.add(current.toString().strip());
+        for(String text:logicalLines) {
+            if(text.isEmpty() || text.startsWith("#") || text.startsWith("!"))continue;
             int eq=text.indexOf('=');
-            if(eq<0){diagnostics.add("BLOCK_MAPPING: invalid property: "+text);continue;}
-            selected.put(text.substring(0,eq).strip(),text.substring(eq+1).strip());
+            if(eq<0)continue;
+            String key=text.substring(0,eq).strip();
+            String val=text.substring(eq+1);
+            int hash=val.indexOf('#');
+            if(hash>=0)val=val.substring(0,hash);
+            selected.merge(key,val.strip(),(a,b)->a+" "+b);
         }
         var mappings=new JsonObject();
         for(var entry:selected.entrySet()) {
+            if(entry.getKey().startsWith("layer."))continue;
             if(!entry.getKey().matches("block\\.-?[0-9]+")) {diagnostics.add("BLOCK_MAPPING: unsupported directive "+entry.getKey());continue;}
             int id;
             try{id=Integer.parseInt(entry.getKey().substring(6));}
             catch(NumberFormatException invalid){diagnostics.add("BLOCK_MAPPING: invalid ID "+entry.getKey());continue;}
             for(String selector:entry.getValue().split("\\s+")) {
-                if(selector.isBlank())continue;
+                if(selector.isBlank() || selector.startsWith("#"))continue;
                 String[] parts=selector.split(":",-1);
                 if(parts.length==1 || parts[1].contains("="))selector="minecraft:"+selector;
+                // Deduplicate repeated state predicate keys found in third-party modded block.properties rules.
+                String[] tokens=selector.split(":",-1);
+                if(tokens.length>2) {
+                    var props=new LinkedHashMap<String,String>();
+                    for(int i=2;i<tokens.length;i++) {
+                        int pEq=tokens[i].indexOf('=');
+                        if(pEq>0)props.put(tokens[i].substring(0,pEq),tokens[i].substring(pEq+1));
+                    }
+                    var rebuilt=new StringBuilder(tokens[0]).append(':').append(tokens[1]);
+                    props.forEach((k,v)->rebuilt.append(':').append(k).append('=').append(v));
+                    selector=rebuilt.toString();
+                }
                 try {
                     PackTerrain.parseRule(selector,id);
                     if(!mappings.has(selector))mappings.addProperty(selector,id);
                 }catch(IllegalArgumentException invalid){diagnostics.add("BLOCK_MAPPING: "+invalid.getMessage());}
             }
         }
-        var result=new JsonObject();result.addProperty("profile","iris_separate_ao");result.add("blocks",mappings);return result;
+        var result=new JsonObject();result.addProperty("profile","iris_separate_ao");result.addProperty("draws","indirect");result.add("blocks",mappings);return result;
     }
 }
