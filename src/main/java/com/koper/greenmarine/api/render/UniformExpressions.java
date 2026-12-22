@@ -50,6 +50,7 @@ public final class UniformExpressions {
         private final List<Declaration> declarations;
         private final List<Compiled> ordered;
         private final Set<String> required;
+        private final List<Reference> references;
         private final Limits limits;
         private final Object stateOwner;
         private Program(List<Declaration> declarations,List<Compiled> ordered,Set<String> required,Limits limits) {
@@ -58,7 +59,7 @@ public final class UniformExpressions {
         private Program(List<Declaration> declarations,List<Compiled> ordered,Set<String> required,Limits limits,Object stateOwner) {
             this.declarations=List.copyOf(declarations);this.ordered=List.copyOf(ordered);
             this.required=Collections.unmodifiableSet(new LinkedHashSet<>(required));this.limits=limits;
-            this.stateOwner=stateOwner;
+            this.stateOwner=stateOwner;references=required.stream().map(Reference::new).toList();
         }
         public List<Declaration> declarations() { return declarations; }
         /** Full external reference strings, e.g. eyeBrightness.y or matrix.0.1; providing the root
@@ -82,6 +83,10 @@ public final class UniformExpressions {
             Objects.requireNonNull(inputs);
             return evaluateHost(inputs::get,state,deltaSeconds);
         }
+        /** As evaluate, reading inputs through a lookup; unknown keys return null. */
+        public Evaluation evaluate(Function<String,Object> inputs,State state,double deltaSeconds) {
+            return evaluateHost(Objects.requireNonNull(inputs),state,deltaSeconds);
+        }
         /** Suppliers are cached by key for the evaluation; no supplier runs repeatedly per reference. */
         public Evaluation evaluateSupplied(Map<String,? extends Supplier<?>> inputs,State state,double deltaSeconds) {
             Objects.requireNonNull(inputs);
@@ -96,7 +101,7 @@ public final class UniformExpressions {
                 var context=new Context(inputs,pending,deltaSeconds,limits.evaluationSteps());
                 // Check every declared dependency, including inactive branches, so missing host
                 // features cannot disappear merely because an expression currently takes another branch.
-                for (String key:required) context.external(key);
+                for (var key:references) context.external(key);
                 var uniforms=new LinkedHashMap<String,Object>();
                 for (var compiled:ordered) {
                     try {
@@ -164,9 +169,9 @@ public final class UniformExpressions {
         final Map<Integer,double[]> smooth;final double delta;int steps;
         Context(Function<String,Object> host,Map<Integer,double[]> smooth,double delta,int steps){this.host=host;this.smooth=smooth;this.delta=delta;this.steps=steps;}
         void step(){if(--steps<0)throw error("Evaluation work budget exceeded");}
-        Object read(String reference) {
-            String base=root(reference);
-            if(values.containsKey(base))return access(values.get(base),reference.substring(base.length()),reference);
+        Object read(Reference reference) {
+            Object own=values.get(reference.base);
+            if(own!=null)return access(own,reference.components,reference.name);
             return external(reference);
         }
         Object host(String key){
@@ -176,13 +181,13 @@ public final class UniformExpressions {
             }
             return hostCache.get(key);
         }
-        Object external(String reference) {
+        Object external(Reference reference) {
             step();
-            Object exact=host(reference);
+            Object exact=host(reference.name);
             if(exact!=null)return normalized(exact);
-            String base=root(reference);Object source=host(base);
-            if(source==null)throw error("Unknown host input: "+reference);
-            return normalized(access(source,reference.substring(base.length()),reference));
+            Object source=reference.components.length==0?null:host(reference.base);
+            if(source==null)throw error("Unknown host input: "+reference.name);
+            return access(source,reference.components,reference.name);
         }
         Object smoothing(int slot,List<Node> arguments) {
             int offset=arguments.size()==4 || arguments.size()>1&&arguments.getFirst().constant()?1:0;
@@ -207,8 +212,10 @@ public final class UniformExpressions {
     private record Literal(Object value) implements Node {
         public Object eval(Context c){c.step();return value;}public int depth(){return 1;}public boolean constant(){return true;}
     }
-    private record Reference(String name) implements Node {
-        public Object eval(Context c){c.step();return c.read(name);}public int depth(){return 1;}public boolean constant(){return false;}
+    private static final class Reference implements Node {
+        final String name,base;final String[] components;
+        Reference(String name){this.name=name;base=root(name);components=name.equals(base)?new String[0]:name.substring(base.length()+1).split("\\.");}
+        public Object eval(Context c){c.step();return c.read(this);}public int depth(){return 1;}public boolean constant(){return false;}
     }
     private record Unary(String operator,Node value) implements Node {
         public Object eval(Context c){c.step();Object v=value.eval(c);return switch(operator){case"!"->!bool(v);case"-"->map(v,x->-x);default->map(v,x->x);};}
@@ -247,7 +254,7 @@ public final class UniformExpressions {
             return function(name,values);
         }
         public int depth(){return 1+arguments.stream().mapToInt(Node::depth).max().orElse(0);}
-        public boolean constant(){return !name.equals("smooth")&&arguments.stream().allMatch(Node::constant);}
+        public boolean constant(){if(name.equals("smooth"))return false;for(var argument:arguments)if(!argument.constant())return false;return true;}
     }
 
     private static Object function(String name,List<Object> a) {
@@ -332,9 +339,8 @@ public final class UniformExpressions {
         void need(String token){if(!eat(token))throw error("Expected '"+token+"' at "+at);}
     }
 
-    private static Object access(Object value,String suffix,String reference) {
-        if(suffix.isEmpty())return normalized(value);
-        String[] components=suffix.substring(1).split("\\.");
+    private static Object access(Object value,String[] components,String reference) {
+        if(components.length==0)return normalized(value);
         if(components.length==2&&value.getClass().isArray()&&Array.getLength(value)==16&&!value.getClass().componentType().isArray()) {
             int column=component(components[0]),row=component(components[1]);return normalized(Array.get(value,column*4+row));
         }
@@ -353,6 +359,7 @@ public final class UniformExpressions {
     }
     private static Object normalized(Object value) {
         if(value instanceof Boolean)return value;
+        if(value instanceof Double known){finite(known);return value;}
         if(value instanceof Number number)return finite(number.doubleValue());
         if(value instanceof List<?> list){if(list.size()<2||list.size()>4)throw error("Host vector must have 2–4 components");double[] result=new double[list.size()];for(int i=0;i<result.length;i++)result[i]=number(list.get(i));return result;}
         if(value!=null&&value.getClass().isArray()){int size=Array.getLength(value);if(size<2||size>4)throw error("Host vector must have 2–4 components");double[] result=new double[size];for(int i=0;i<size;i++)result[i]=number(Array.get(value,i));return result;}

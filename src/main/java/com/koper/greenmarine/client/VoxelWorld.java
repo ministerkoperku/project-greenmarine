@@ -65,12 +65,13 @@ public final class VoxelWorld {
     public static GpuBuffer prepare(CommandEncoder encoder,double cameraX,double cameraY,double cameraZ) {
         return prepare(encoder,cameraX,cameraY,cameraZ,true);
     }
+    private static final HostBlock HEADER_BLOCK=new HostBlock();
     public static GpuBuffer prepare(CommandEncoder encoder,double cameraX,double cameraY,double cameraZ,boolean enabled) {
         if(buffer==null) buffer=RenderSystem.getDevice().createBuffer(() -> "GreenMarine voxel occupancy",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST,4128);
         boolean ready=enabled && grid!=null;
         HEADER.putFloat(0,ready?(float)(grid.x()-cameraX):0).putFloat(4,ready?(float)(grid.y()-cameraY):0).putFloat(8,ready?(float)(grid.z()-cameraZ):0).putFloat(12,32);
         HEADER.putFloat(16,ready?1:0).putFloat(20,4).putFloat(24,VoxelGrid.MAX_STEPS).putFloat(28,0.06f);
-        HEADER.position(0).limit(32); encoder.writeToBuffer(buffer.slice(0,32),HEADER);
+        HEADER.position(0).limit(32); HEADER_BLOCK.write(encoder,buffer,HEADER);
         if(!initialized || grid!=uploaded) {
             if(grid!=null) grid.writeCells(CELLS); else for(int offset=0;offset<4096;offset+=4) CELLS.putInt(offset,0);
             CELLS.position(0).limit(4096); encoder.writeToBuffer(buffer.slice(32,4096),CELLS); uploaded=grid; initialized=true;

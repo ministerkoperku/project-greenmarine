@@ -96,11 +96,13 @@ public final class UniformLayout {
         checkBuffer(target);
         if(values.length!=slots.size())throw invalid("values must contain exactly the declared members");
         int total=0;for(var slot:slots)total+=components(slot);
-        var bits=new int[total];int at=0;
+        var bits=SCRATCH.get();if(bits.length<total)SCRATCH.set(bits=new int[Math.max(total,bits.length*2)]);
+        int at=0;
         for(int i=0;i<values.length;i++) {prepare(slots.get(i),values[i],bits,at);at+=components(slots.get(i));}
         var data=nativeView(target);zero(data,0,byteSize);at=0;
         for(var slot:slots) {int count=components(slot);put(data,slot,bits,at,count);at+=count;}
     }
+    private static final ThreadLocal<int[]> SCRATCH=ThreadLocal.withInitial(()->new int[256]);
     private int components(Slot slot){return types.get(slot.member().name()).components()*Math.max(1,slot.member().arrayLength());}
     public void putFloats(ByteBuffer target,String name,float... values){putTyped(target,name,Kind.FLOAT,values);}
     public void putInts(ByteBuffer target,String name,int... values){putTyped(target,name,Kind.INT,values);}
@@ -126,7 +128,21 @@ public final class UniformLayout {
             }
             return;
         }
+        if(type.kind()==Kind.FLOAT && value instanceof Float single) {
+            if(!Float.isFinite(single))throw invalid("nonfinite value for "+slot.member().name());
+            bits[start]=Float.floatToRawIntBits(single);return;
+        }
+        if(type.kind()==Kind.INT && value instanceof Integer single) {bits[start]=single;return;}
         if(type.kind()==Kind.INT && value instanceof int[] integers) {System.arraycopy(integers,0,bits,start,count);return;}
+        if(type.kind()==Kind.FLOAT && value instanceof double[] doubles) {
+            for(int i=0;i<count;i++) {
+                float narrowed=(float)doubles[i];
+                if(!Double.isFinite(doubles[i]))throw invalid("nonfinite value for "+slot.member().name());
+                if(!Float.isFinite(narrowed) || Math.abs(doubles[i])>Float.MAX_VALUE || narrowed==0 && doubles[i]!=0)throw invalid("float value out of range for "+slot.member().name());
+                bits[start+i]=Float.floatToRawIntBits(narrowed);
+            }
+            return;
+        }
         for(int i=0;i<count;i++) {
             Object component=array?Array.get(value,i):list?((List<?>)value).get(i):value;
             if(type.kind()==Kind.BOOL) {

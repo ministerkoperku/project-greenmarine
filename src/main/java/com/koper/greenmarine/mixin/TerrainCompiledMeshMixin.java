@@ -12,6 +12,14 @@ public abstract class TerrainCompiledMeshMixin implements TerrainAttachment {
     @Unique private SectionRenderDispatcher.RenderSectionBufferSlice[] greenmarine$slices;
     public SectionRenderDispatcher.RenderSectionBufferSlice[] greenmarine$slices(){return greenmarine$slices;}
     public void greenmarine$slices(SectionRenderDispatcher.RenderSectionBufferSlice[] slices){greenmarine$slices=slices;}
+    @Unique private net.minecraft.client.renderer.DynamicGpuData.IndexedDraw[] greenmarine$draws;
+    public net.minecraft.client.renderer.DynamicGpuData.IndexedDraw[] greenmarine$draws(){
+        if(greenmarine$draws==null)greenmarine$draws=new net.minecraft.client.renderer.DynamicGpuData.IndexedDraw[3];
+        return greenmarine$draws;
+    }
+    @Unique private net.minecraft.client.renderer.DynamicGpuData.ChunkSectionInfo greenmarine$info;
+    public net.minecraft.client.renderer.DynamicGpuData.ChunkSectionInfo greenmarine$info(){return greenmarine$info;}
+    public void greenmarine$info(net.minecraft.client.renderer.DynamicGpuData.ChunkSectionInfo info){greenmarine$info=info;}
     @Inject(method="<init>",at=@At("RETURN"))
     private void greenmarine$transfer(TranslucencyPointOfView pov,SectionCompiler.Results results,long started,CallbackInfo ci){var source=(TerrainAttachment)(Object)results;var data=source.greenmarine$terrainData();source.greenmarine$terrainData(null);if(data!=null&&data.current()){greenmarine$terrain=data;TerrainSidecars.published(this);}else if(data!=null)data.close();}
     @Inject(method="close",at=@At("HEAD"))

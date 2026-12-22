@@ -22,7 +22,8 @@ public final class ShaderRuntime {
         return LOAD.status();
     }
     public static String programKey(RenderPolicy.ResolvedPass pass) {return pass.definition().name()+"|"+pass.fragment();}
-    public static void submitted(RenderPolicy.ResolvedPass pass) {LOAD.submitted(programKey(pass));notice();}
+    public static void submitted(RenderPolicy.ResolvedPass pass) {LOAD.submitted(KEYS.computeIfAbsent(pass,ShaderRuntime::programKey));notice();}
+    private static final java.util.Map<RenderPolicy.ResolvedPass,String> KEYS=new java.util.IdentityHashMap<>();
     public static void submittedWorld() {LOAD.submitted("world");notice();}
     public static void renderFailure(Throwable error) {LOAD.fail("Rendering failed: "+error.getMessage());}
     public static void frameStatus() {renderContract();notice();}
@@ -164,7 +165,7 @@ public final class ShaderRuntime {
         if(releaseTerrain) com.koper.greenmarine.client.terrain.TerrainPack.release(Minecraft.getInstance());
         com.koper.greenmarine.api.material.MaterialAddons.setActivePackId(settings.pack());
         if (script != null) script.close(); script = null; active = null; failureReported = false;
-        expected=java.util.Set.of();LOAD.begin(settings.pack(),expected);lastNotice=null;
+        KEYS.clear();expected=java.util.Set.of();LOAD.begin(settings.pack(),expected);lastNotice=null;
         com.koper.greenmarine.client.rt.RayWorld.reset();
         com.koper.greenmarine.client.world.WorldPrograms.reset();
         PackRenderer.close();

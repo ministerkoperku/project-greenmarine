@@ -23,6 +23,8 @@ public final class PackCompute {
     private static final Map<String, GpuBuffer> BUFFERS = new LinkedHashMap<>();
     private static final Map<String, ComputeBackend.Pipeline> PIPELINES = new HashMap<>();
     private static final Map<String,Map<String,UniformAbi.Block>> UNIFORM_ABI=new HashMap<>();
+    private static final Map<PackPass,PackCatalog.LoadedPack> VALIDATED=new IdentityHashMap<>();
+    private static final Map<String,GpuBufferSlice> BUFFER_SLICES=new LinkedHashMap<>();
     private static PackResources declared;
     private static int width, height;
     private static long dispatches;
@@ -80,7 +82,7 @@ public final class PackCompute {
             int size = entry.getValue().size();
             var buffer = HostStorage.create(() -> device.createBuffer(() -> "GreenMarine pack buffer " + entry.getKey(),
                 GpuBuffer.USAGE_COPY_DST | GpuBuffer.USAGE_COPY_SRC, size));
-            ComputeBackend.storage(buffer); BUFFERS.put(entry.getKey(), buffer);
+            ComputeBackend.storage(buffer); BUFFERS.put(entry.getKey(), buffer);BUFFER_SLICES.put(entry.getKey(), buffer.slice());
             var zero = org.lwjgl.system.MemoryUtil.memCalloc(size);
             try { encoder.writeToBuffer(buffer.slice(), zero); } finally { org.lwjgl.system.MemoryUtil.memFree(zero); }
         }
@@ -169,9 +171,12 @@ public final class PackCompute {
                 created.reflection().slots(), created.reflection().localX(), created.reflection().localY(), created.reflection().localZ());
             return created;
         });
-        var uniformDefinitions=new LinkedHashMap<String,PackUniformBlock>();
-        pass.uniforms().forEach((binding,resource)->uniformDefinitions.put(binding,pack.definition().resources().uniforms().get(resource)));
-        UniformAbi.validate(UNIFORM_ABI.get(pass.fragment()),uniformDefinitions);
+        // The ABI depends only on the pass and its pack; both keep their identity until a reload.
+        if(VALIDATED.get(pass)!=pack) {
+            var uniformDefinitions=new LinkedHashMap<String,PackUniformBlock>();
+            pass.uniforms().forEach((binding,resource)->uniformDefinitions.put(binding,pack.definition().resources().uniforms().get(resource)));
+            UniformAbi.validate(UNIFORM_ABI.get(pass.fragment()),uniformDefinitions);VALIDATED.put(pass,pack);
+        }
         var reflection = pipeline.reflection();
         var bound = new ArrayList<ComputeBackend.Bound>(); var written = new HashSet<String>(); var sampled = new HashSet<String>();
         for (var slot : reflection.slots()) {
@@ -230,7 +235,7 @@ public final class PackCompute {
     /** Pack buffers/images for raster passes; names the shader doesn't declare are ignored by the host. */
     public static void bindRaster(com.mojang.renderpearl.api.commands.RenderPass pass) {
         if (declared == null) return;
-        BUFFERS.forEach((name, buffer) -> pass.setUniform(name, buffer.slice()));
+        BUFFER_SLICES.forEach(pass::setUniform);
         var sampler = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
         IMAGES.forEach((name, image) -> pass.setUniform(name, image.view(), sampler));
     }
@@ -239,7 +244,7 @@ public final class PackCompute {
     private static void closeResources() {
         IMAGES.values().forEach(image -> { image.view().close(); image.texture().close(); }); IMAGES.clear();
         TEXTURES.values().forEach(tex -> { tex.view().close(); tex.texture().close(); }); TEXTURES.clear();
-        BUFFERS.values().forEach(GpuBuffer::close); BUFFERS.clear();
+        BUFFERS.values().forEach(GpuBuffer::close); BUFFERS.clear(); BUFFER_SLICES.clear();
         declared = null; width = height = 0;
         newlyCleared.clear();frameBegun=false;clearEpoch=0;
     }
@@ -248,6 +253,6 @@ public final class PackCompute {
         var device = RenderSystem.tryGetDevice(); var vk = device == null ? null : ComputeBackend.vulkan(device);
         if (vk != null) PIPELINES.values().forEach(pipeline -> pipeline.release(vk));
         PIPELINES.clear(); dispatches = 0;
-        UNIFORM_ABI.clear();
+        UNIFORM_ABI.clear();VALIDATED.clear();
     }
 }

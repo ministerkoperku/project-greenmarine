@@ -136,7 +136,7 @@ public final class WorldPrograms {
                 client.level==null?0:java.lang.Math.floorMod(client.level.getDefaultClockTime(),24000)/24000f,RenderSystem.getDevice().getDeviceInfo().isZZeroToOne(),
                 ShaderRuntime.settings().quality(),ShaderRuntime.rays().effective(),projection,camera.viewRotationMatrix,ShaderRuntime.script());
             FRAME.position(0).limit(MarineFrame.BYTES);encoder.writeToBuffer(frame.slice(),FRAME);
-            SURFACE.position(0).limit(SURFACE_BYTES);encoder.writeToBuffer(surface.slice(),SURFACE);encoder.writeToBuffer(surfaceOpaque.slice(),SURFACE.rewind());ray=RayWorld.bindings(encoder);
+            SURFACE.position(0).limit(SURFACE_BYTES);SURFACE_BLOCK.write(encoder,surface,SURFACE);encoder.writeToBuffer(surfaceOpaque.slice(),SURFACE.rewind());ray=RayWorld.bindings(encoder);
             voxel=VoxelWorld.prepare(encoder,camera.pos.x,camera.pos.y,camera.pos.z,ShaderRuntime.rays().effective()==RayMode.VOXEL);voxelMaterials=VoxelWorld.materials(encoder);heightField=HEIGHTS.bind(encoder);pbrSpecular=PBR.specular(encoder);pbrNormal=PBR.normal(encoder);pbrPresence=PBR.presence(encoder);
             com.koper.greenmarine.api.external.ExternalRenderers.prepareMaterials();
             MRT.prepare(ShaderRuntime.active().definition(),main,encoder,RenderSystem.getDevice().getDeviceInfo().limits().maxColorAttachments());
@@ -280,7 +280,7 @@ public final class WorldPrograms {
         try {var encoder=RenderSystem.getDevice().createCommandEncoder();
             if(!backgroundDrawn)drawBackground(main,encoder);
             if(readsOpaqueScene())OPAQUE.capture(main,encoder);
-            SURFACE.putFloat(0,1);SURFACE.position(0).limit(SURFACE_BYTES);encoder.writeToBuffer(surface.slice(),SURFACE);captures++;COPY_CPU.add((System.nanoTime()-started)/1e6);
+            SURFACE.putFloat(0,1);SURFACE.position(0).limit(SURFACE_BYTES);SURFACE_BLOCK.write(encoder,surface,SURFACE);captures++;COPY_CPU.add((System.nanoTime()-started)/1e6);
         } catch(RuntimeException|LinkageError error) {fail(error);}
     }
     private static com.koper.greenmarine.api.pack.PackCatalog.LoadedPack opaqueSceneOwner;
@@ -338,7 +338,7 @@ public final class WorldPrograms {
             captureMode=true;captureWater=false;
             if(terrainOnly) {
                 SURFACE.putFloat(0,1);SURFACE.position(0).limit(SURFACE_BYTES);
-                encoder.writeToBuffer(surface.slice(),SURFACE);
+                SURFACE_BLOCK.write(encoder,surface,SURFACE);
             }
             var atlas=Minecraft.getInstance().getAtlasManager().getAtlasOrThrow(net.minecraft.data.AtlasIds.BLOCKS).getTextureView();
             try(var pass=MATERIALS.begin(main,encoder,terrainOnly)) {
@@ -358,7 +358,7 @@ public final class WorldPrograms {
             captureMode=captureWater=false;
             if(terrainOnly && surface!=null) {
                 SURFACE.putFloat(0,0);SURFACE.position(0).limit(SURFACE_BYTES);
-                encoder.writeToBuffer(surface.slice(),SURFACE);
+                SURFACE_BLOCK.write(encoder,surface,SURFACE);
             }
         }
     }
@@ -367,13 +367,14 @@ public final class WorldPrograms {
             || !(front.greenmarine$backend() instanceof com.koper.greenmarine.mixin.ExternalVulkanPassAccessor vulkan))return 0;
         var command=vulkan.greenmarine$commandBuffer();return command==null?0:command.address();
     }
+    private static final com.koper.greenmarine.client.HostBlock SURFACE_BLOCK=new com.koper.greenmarine.client.HostBlock(),ENVIRONMENT_BLOCK=new com.koper.greenmarine.client.HostBlock();
     public static GpuBuffer surfaceBindings(CommandEncoder encoder) {
         if(surface==null)surface=RenderSystem.getDevice().createBuffer(()->"GreenMarine MarineSurfaceFrame",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST,SURFACE_BYTES);
-        SURFACE.position(0).limit(SURFACE_BYTES);encoder.writeToBuffer(surface.slice(),SURFACE);return surface;
+        SURFACE.position(0).limit(SURFACE_BYTES);SURFACE_BLOCK.write(encoder,surface,SURFACE);return surface;
     }
     public static GpuBuffer environmentBindings(CommandEncoder encoder) {
         if(environment==null)environment=RenderSystem.getDevice().createBuffer(()->"GreenMarine environment",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST,128);
-        ENVIRONMENT.putFloat(44,surfaceReady?1:0);ENVIRONMENT.position(0).limit(128);encoder.writeToBuffer(environment.slice(),ENVIRONMENT);return environment;
+        ENVIRONMENT.putFloat(44,surfaceReady?1:0);ENVIRONMENT.position(0).limit(128);ENVIRONMENT_BLOCK.write(encoder,environment,ENVIRONMENT);return environment;
     }
     private static void writeSurface(GameRenderer renderer,Matrix4fc projection) {
         var client=Minecraft.getInstance();var camera=renderer.gameRenderState().levelRenderState.cameraRenderState;

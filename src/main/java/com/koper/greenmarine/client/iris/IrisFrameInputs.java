@@ -60,7 +60,9 @@ public final class IrisFrameInputs {
         private final float[] rawProjection;
         private final double expressionDeltaSeconds;
         private Snapshot(Map<String,Object> values,float[] rawProjection,double expressionDeltaSeconds) {
-            this.values=copy(values);this.rawProjection=rawProjection.clone();this.expressionDeltaSeconds=expressionDeltaSeconds;
+            // sample() built this map for the snapshot alone, from an Input that already copied the caller's arrays.
+            values.forEach(IrisFrameInputs::check);
+            this.values=Collections.unmodifiableMap(values);this.rawProjection=rawProjection.clone();this.expressionDeltaSeconds=expressionDeltaSeconds;
         }
         /** Wall-frame milliseconds, zero while paused. Resume never accumulates paused time.
          * Iris frameTime/frameTimeCounter remain wall-clock values even while paused. */
@@ -72,6 +74,13 @@ public final class IrisFrameInputs {
             var missing=new TreeSet<String>();
             for(String name:requested)if(!supports(name))missing.add(name);
             return Collections.unmodifiableSet(missing);
+        }
+        /** The live value of one root, or null. Callers must not change a returned array. */
+        public Object value(String root){return values.get(root);}
+        /** As resolve, only the check. */
+        public void require(Set<String> requested) {
+            for(String name:requested)if(!supports(name))
+                throw new IllegalArgumentException("Unsupported Iris frame inputs: "+String.join(", ",unsupported(requested)));
         }
         /** Return only the roots required by expressions/layouts; matrices are column-major.
          * Returned arrays are copies, so a consumer cannot mutate this frame's snapshot. */
@@ -359,6 +368,11 @@ public final class IrisFrameInputs {
     private static void putMatrix(Map<String,Object> values,String name,Matrix4f matrix){values.put(name,matrix(matrix.get(new float[16])));}
     private static String root(String name){int dot=name.indexOf('.');return dot<0?name:name.substring(0,dot);}
     private static int component(String part,int length){int index=switch(part){case "x","r"->0;case "y","g"->1;case "z","b"->2;case "w","a"->3;default->{try{yield Integer.parseInt(part);}catch(NumberFormatException ignored){yield -1;}}};return index>=0&&index<length?index:-1;}
+    private static void check(String name,Object value) {
+        Objects.requireNonNull(name);Objects.requireNonNull(value);
+        if(!(value instanceof Float||value instanceof Integer||value instanceof Boolean||value instanceof float[]||value instanceof int[]))
+            throw new IllegalArgumentException("Invalid Iris frame input: "+name);
+    }
     private static Map<String,Object> copy(Map<String,Object> source) {
         var result=new LinkedHashMap<String,Object>();source.forEach((name,value)->{
             Objects.requireNonNull(name);Objects.requireNonNull(value);

@@ -334,7 +334,7 @@ public final class RayWorld {
         if(EMPTY_VIEW[0]==null)bindings(encoder);
         if(surfaceMetadata==null)surfaceMetadata=RenderSystem.getDevice().createBuffer(()->"GreenMarine RaySurfaceFrame",GpuBuffer.USAGE_UNIFORM|GpuBuffer.USAGE_COPY_DST,16);
         SURFACE_META.putFloat(0,surfaceReady()?1:0).putFloat(4,surfaceReady()?surfaceWidth:1).putFloat(8,surfaceReady()?surfaceHeight:1).putFloat(12,96);
-        SURFACE_META.position(0).limit(16);encoder.writeToBuffer(surfaceMetadata.slice(),SURFACE_META);return surfaceMetadata;
+        SURFACE_META.position(0).limit(16);SURFACE_BLOCK.write(encoder,surfaceMetadata,SURFACE_META);return surfaceMetadata;
     }
     public static void renderSurface(GpuTextureView normalDepth,GpuTextureView material,int viewportWidth,int viewportHeight) {
         // Cleared up front: any skipped dispatch (busy slots during a scene rebuild, no frame) must hand
@@ -473,6 +473,7 @@ public final class RayWorld {
     public static GpuTextureView lighting() {return ready()?colorView:EMPTY_VIEW[0];}
     public static GpuTextureView normals() {return ready()?normalView:EMPTY_VIEW[1];}
     public static GpuTextureView albedo() {return ready()?albedoView:EMPTY_VIEW[2];}
+    private static final com.koper.greenmarine.client.HostBlock FRAME_BLOCK=new com.koper.greenmarine.client.HostBlock(),SURFACE_BLOCK=new com.koper.greenmarine.client.HostBlock();
     public static GpuBuffer bindings(CommandEncoder encoder) {
         for(int i=0;i<EMPTY.length;i++) if(EMPTY[i]==null) {
             EMPTY[i]=texture("empty world ray data "+i,i==1?GpuFormat.RGBA32_FLOAT:GpuFormat.RGBA16_FLOAT,1,1);
@@ -487,7 +488,7 @@ public final class RayWorld {
         SUN.get(48,META);META.putFloat(64,ambient).putFloat(68,parameter("giStrength",.7f))
             .putFloat(72,lastPublishNanos==0?1:(float)Math.clamp((System.nanoTime()-lastPublishNanos)/1e9,0,1)).putFloat(76,scene==null?0:1);
         META.position(0).limit(80);
-        encoder.writeToBuffer(metadata.slice(),META);return metadata;
+        FRAME_BLOCK.write(encoder,metadata,META);return metadata;
     }
     private static void failure(String reason) {failed=true;ready=false;detail=reason;GreenMarine.LOGGER.error("Hardware RT disabled: {}",reason);ShaderRuntime.frameStatus();}
     private static void closeTargets() {

@@ -12,8 +12,8 @@ public final class PackInputState {
     private Object world,pack;
     private final UniformExpressions.State smoothing=new UniformExpressions.State();
     private final Map<String,UniformExpressions.Declaration> declarations=new LinkedHashMap<>();
-    private UniformExpressions.Program selected;
-    private Set<String> selectedOutputs=Set.of(),frameSources=Set.of();
+    private Plan plan;
+    private Set<String> frameSources=Set.of();
     private IrisFrameInputs.Snapshot frame;
     private Map<String,Object> frameValues=Map.of();
 
@@ -23,6 +23,10 @@ public final class PackInputState {
      * for optional host integrations. Lifetime changes clear smoothing and cached values.
      */
     public Map<String,Object> resolve(PackInputs inputs,Object world,Object pack,IrisFrameInputs.Snapshot snapshot,Set<String> sources) {
+        return copy(resolveShared(inputs,world,pack,snapshot,sources));
+    }
+    /** As resolve without the defensive copy: the arrays belong to this frame and must only be read. */
+    Map<String,Object> resolveShared(PackInputs inputs,Object world,Object pack,IrisFrameInputs.Snapshot snapshot,Set<String> sources) {
         Objects.requireNonNull(inputs);Objects.requireNonNull(world);Objects.requireNonNull(pack);Objects.requireNonNull(snapshot);
         sources=Set.copyOf(sources);
         if(configuration!=inputs || this.world!=world || this.pack!=pack) {
@@ -31,36 +35,47 @@ public final class PackInputState {
         }
         if(frame==snapshot) {
             if(!frameSources.equals(sources))throw new IllegalStateException("Pack frame sources changed after evaluation; prepare their union once");
-            return copy(frameValues);
+            return frameValues;
         }
+        if(plan==null || plan.sources!=sources && !plan.sources.equals(sources))plan=plan(inputs,sources);
+        // Every host reference is checked before smoothing advances.
+        snapshot.require(plan.hostReferences);
+        var constants=inputs.constants();
+        java.util.function.Function<String,Object> environment=name->{var constant=constants.get(name);return constant!=null?constant:snapshot.value(name);};
+        var evaluated=plan.evaluates?plan.program.evaluate(environment,smoothing,snapshot.expressionDeltaSeconds()).values():Map.<String,Object>of();
+        var result=new HashMap<String,Object>(plan.sources.size()*2);
+        for(String source:plan.sources) {
+            Object direct=plan.direct.get(source);
+            if(direct!=null)result.put(source,direct);
+            else if(plan.expressions.contains(source))result.put(source,value(evaluated,source));
+            else {
+                String root=root(source);Object host=snapshot.value(root);
+                result.put(source,source.equals(root)?host:component(host,root,source));
+            }
+        }
+        frame=snapshot;frameSources=sources;frameValues=Collections.unmodifiableMap(result);
+        return frameValues;
+    }
+    /** What one source set needs, fixed until the pack or the set changes. */
+    private record Plan(Set<String> sources,Map<String,Object> direct,Set<String> expressions,Set<String> hostReferences,UniformExpressions.Program program,boolean evaluates) {}
+    private Plan plan(PackInputs inputs,Set<String> sources) {
         var constants=inputs.constants();var outputs=new HashSet<String>();var hostReferences=new HashSet<String>();
-        var direct=new LinkedHashMap<String,Object>();
+        var direct=new HashMap<String,Object>();var expressions=new HashSet<String>();
         for(String source:sources) {
             String root=root(source);
             if(declarations.containsKey(root)) {
-                validateExpressionReference(declarations.get(root),source);outputs.add(root);
+                validateExpressionReference(declarations.get(root),source);outputs.add(root);expressions.add(source);
             } else if(constants.containsKey(root))direct.put(source,value(constants,source));
             else hostReferences.add(source);
         }
-        if(selected==null || !selectedOutputs.equals(outputs)) {
-            selected=inputs.program().select(outputs);selectedOutputs=Set.copyOf(outputs);
+        var program=inputs.program().select(outputs);
+        for(String reference:program.requiredInputs()) {
+            if(constants.containsKey(root(reference)))value(constants,reference);else hostReferences.add(reference);
         }
-        for(String reference:selected.requiredInputs())if(!constants.containsKey(root(reference)))hostReferences.add(reference);
-        // Validate constants' dotted references and all host references before advancing smoothing.
-        for(String reference:selected.requiredInputs())if(constants.containsKey(root(reference)))value(constants,reference);
-        var environment=new LinkedHashMap<String,Object>(snapshot.resolve(hostReferences));environment.putAll(constants);
-        var evaluated=outputs.isEmpty()?Map.<String,Object>of():selected.evaluate(environment,smoothing,snapshot.expressionDeltaSeconds()).values();
-        var result=new LinkedHashMap<String,Object>();
-        for(String source:sources) {
-            if(direct.containsKey(source))result.put(source,direct.get(source));
-            else if(declarations.containsKey(root(source)))result.put(source,value(evaluated,source));
-            else result.put(source,value(environment,source));
-        }
-        frame=snapshot;frameSources=sources;frameValues=result;
-        return copy(frameValues);
+        return new Plan(sources,direct,expressions,Set.copyOf(hostReferences),program,!outputs.isEmpty());
     }
     public void reset() {
-        configuration=null;world=pack=null;declarations.clear();selected=null;selectedOutputs=Set.of();
+        configuration=null;world=pack=null;declarations.clear();plan=null;
         frame=null;frameSources=Set.of();frameValues=Map.of();smoothing.reset();
     }
     private static void validateExpressionReference(UniformExpressions.Declaration declaration,String reference) {
@@ -84,7 +99,9 @@ public final class PackInputState {
     private static Object value(Map<String,?> values,String reference) {
         String root=root(reference);Object current=values.get(root);
         if(current==null)throw new IllegalArgumentException("Missing pack input source: "+reference);
-        if(reference.equals(root))return current;
+        return reference.equals(root)?current:component(current,root,reference);
+    }
+    private static Object component(Object current,String root,String reference) {
         String[] components=reference.substring(root.length()+1).split("\\.");
         int length=current.getClass().isArray()?Array.getLength(current):current instanceof List<?> list?list.size():0;
         if(length==16 && components.length==2) {
