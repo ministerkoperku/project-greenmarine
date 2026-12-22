@@ -32,6 +32,10 @@ the renderer's meshes were dropped; `TerrainPack` now goes through
 `LevelExtractor.allChanged()`. Scene scripts accept `packs` (switch by id) and
 `click` (press menu buttons by text) to test both the way a player does.
 
+With the shader-grass preset the images match, but we are slower than Iris:
+203/237, 207/227 and 286/319 fps in three scenes (`grasscmp.json`). It hits
+scenes without grass too, so look at the tessellated solid-terrain pipeline first.
+
 Open: entities, block entities and their voxel writes in the shadow pass;
 entity/blockEntity/item ids and entityColor; centerDepthSmooth (a constant .5);
 midTexCoord/tangent outside terrain; hand programs; dimensions other than the
