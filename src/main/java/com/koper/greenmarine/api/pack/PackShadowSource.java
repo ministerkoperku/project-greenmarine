@@ -8,6 +8,7 @@ public enum PackShadowSource {
     SHADOW_COLOR1("shadow_color1", false, 2),
     EMPTY_3D("empty_3d", false, 3);
 
+    private static final PackShadowSource[] VALUES = values();
     private final String source;
     private final boolean depth;
     private final int dimensions;
@@ -23,7 +24,7 @@ public enum PackShadowSource {
     public int dimensions() { return dimensions; }
 
     public static PackShadowSource named(String name) {
-        for (var value : values()) if (value.source.equals(name)) return value;
+        for (var value : VALUES) if (value.source.equals(name)) return value;
         return null;
     }
 }

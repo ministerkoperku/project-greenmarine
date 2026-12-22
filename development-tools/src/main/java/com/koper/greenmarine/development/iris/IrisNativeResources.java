@@ -161,7 +161,7 @@ public final class IrisNativeResources {
             if(!Double.isFinite(value)||Math.abs(value)>Float.MAX_VALUE)throw new IllegalArgumentException("Clear components must fit float32");
             components.add(UINT.contains(format)?(double)Integer.toUnsignedLong(Float.floatToRawIntBits((float)value)):value);
         }
-        json.add("clear",components);String size=plan.renderSettings().get("size.buffer."+name);
+        json.add("clear",components);json.addProperty("preserve",false);String size=plan.renderSettings().get("size.buffer."+name);
         if(size==null)for(var alias:ALIASES.entrySet())if(alias.getValue().equals(name))size=plan.renderSettings().get("size.buffer."+alias.getKey());
         if(size==null){json.addProperty("scale",1);return json;}
         String[] extents=size.strip().split("\\s+");if(extents.length!=2)throw new IllegalArgumentException("size.buffer requires two dimensions");

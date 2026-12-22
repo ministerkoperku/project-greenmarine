@@ -22,5 +22,7 @@ final class FeedbackTargets<T> {
         for(var name:names) {target(name);if(!unique.add(name))throw new IllegalArgumentException("Repeated output: "+name);}
         for(var name:names) {var pair=target(name);pair.flipped=!pair.flipped;}
     }
+    /** Makes the first side current again and says whether the second one was. */
+    boolean rebase(String name) {var p=target(name);boolean flipped=p.flipped;p.flipped=false;return flipped;}
     void clear() {targets.clear();}
 }

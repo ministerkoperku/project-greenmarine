@@ -38,17 +38,17 @@ public final class PackUniformBlock {
     public Map<String,String> sources() { return sources; }
 
     /** Extra host keys are permitted; every declared source must have a complete, valid value. */
-    public ByteBuffer pack(Map<String,?> hostValues) { return layout.pack(resolve(hostValues)); }
+    public ByteBuffer pack(Map<String,?> hostValues) { var data=layout.allocate();write(data,hostValues);return data; }
     /** Validates every source before writing, preserving the destination on failure. */
-    public void write(ByteBuffer target,Map<String,?> hostValues) { layout.write(target,resolve(hostValues)); }
+    public void write(ByteBuffer target,Map<String,?> hostValues) { layout.writeOrdered(target,resolve(hostValues)); }
 
-    private Map<String,Object> resolve(Map<String,?> hostValues) {
+    private Object[] resolve(Map<String,?> hostValues) {
         if(hostValues==null)throw new IllegalArgumentException("Missing uniform host values");
-        var values=new LinkedHashMap<String,Object>();
-        for(var source:sources.entrySet()) {
-            Object value=hostValues.get(source.getValue());
-            if(value==null)throw new IllegalArgumentException("Missing uniform host source: "+source.getValue()+" (member "+source.getKey()+")");
-            values.put(source.getKey(),value);
+        var values=new Object[members.size()];
+        for(int i=0;i<values.length;i++) {
+            var member=members.get(i);Object value=hostValues.get(member.source());
+            if(value==null)throw new IllegalArgumentException("Missing uniform host source: "+member.source()+" (member "+member.name()+")");
+            values[i]=value;
         }
         return values;
     }

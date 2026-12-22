@@ -208,6 +208,7 @@ public final class IrisTerrainAdapter {
                 if (type.equals("vec3")) yield "vec3(0.0)";
                 yield typed(a, "vec4", "vec4(0.0, 0.0, 0.0, 1.0)");
             }
+            case "mc_chunkFade" -> typed(a, "float", "-1.0");
             default -> throw invalid("unsupported world attribute " + name + " (" + type + ")");
         };
     }
@@ -312,6 +313,7 @@ public final class IrisTerrainAdapter {
                 if (type.equals("vec3")) yield "vec3(float(int(gm_Record0.z)), float(gm_Mid.w), 0.0)";
                 yield typed(a, "vec4", "vec4(float(int(gm_Record0.z)), float(gm_Mid.w), 0.0, 1.0)");
             }
+            case "mc_chunkFade" -> typed(a, "float", "gm_ChunkVisibility");
             default -> throw invalid("unsupported terrain attribute " + name + " (" + type + ")");
         };
     }

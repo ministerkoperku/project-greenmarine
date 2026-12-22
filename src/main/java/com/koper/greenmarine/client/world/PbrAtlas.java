@@ -55,6 +55,9 @@ public final class PbrAtlas implements AutoCloseable {
         var resources=client.getResourceManager();
         try(var specularImage=new NativeImage(width,height,false);var normalImage=new NativeImage(width,height,false)) {
             specularImage.fillRect(0,0,width,height,EMPTY_SPECULAR);normalImage.fillRect(0,0,width,height,FLAT_NORMAL);
+            // Inferred and addon texels use our own encoding, which an imported Iris pack would misread as LabPBR.
+            var pack=com.koper.greenmarine.client.ShaderRuntime.active();
+            boolean authoredOnly=pack!=null && pack.definition().terrain().enabled();
             specularMaps=normalMaps=0;int inferredMaps=0,addonMaps=0,builtinEmissionMaps=0;
             var mask=java.nio.ByteBuffer.allocateDirect(Math.multiplyExact(width,height));
             for(var sprite:((TextureAtlasAccessor)atlas).greenmarine$sprites().values()) {
@@ -65,6 +68,11 @@ public final class PbrAtlas implements AutoCloseable {
                 boolean hasSpecular=copy(resources,name,"_s",specularImage,x,y,w,h);
                 boolean hasNormal=copy(resources,name,"_n",normalImage,x,y,w,h);
                 if(hasSpecular)specularMaps++;if(hasNormal)normalMaps++;
+                if(authoredOnly) {
+                    byte present=(byte)((hasSpecular?1:0)|(hasNormal?2:0));
+                    if(present!=0)for(int dy=0;dy<h;dy++)for(int dx=0;dx<w;dx++)mask.put((y+dy)*width+x+dx,present);
+                    continue;
+                }
                 boolean builtin=com.koper.greenmarine.api.render.BlockMaterials.atlasProfiles().containsKey(name.toString())
                     || com.koper.greenmarine.api.render.BlockMaterials.additionalAtlasProfiles().containsKey(name.toString());
                 var inferred=hasSpecular || builtin?null:com.koper.greenmarine.api.render.InferredMaterials.forTexture(name.toString());

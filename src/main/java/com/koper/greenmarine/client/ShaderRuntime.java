@@ -70,9 +70,22 @@ public final class ShaderRuntime {
         return new RenderCapabilities(backend, engine != null && engine.available(), com.koper.greenmarine.client.rt.RayWorld.available(), gpu!=null, backend.equalsIgnoreCase("Vulkan"),
             gpu!=null && ComputeBackend.initialized(gpu));
     }
+    private record RayKey(RayMode requested,Quality quality,RenderCapabilities capabilities,ShaderPack pack) {
+        boolean same(RayMode requested,Quality quality,RenderCapabilities capabilities,ShaderPack pack) {
+            return this.requested==requested && this.quality==quality && this.pack==pack && this.capabilities.equals(capabilities);
+        }
+    }
+    private static RayKey rayKey;
+    private static RenderPolicy.RaySelection raySelection;
+    // Asked several times a frame; the answer walks every pass and program input of the pack.
     public static RenderPolicy.RaySelection rays() {
         var selected=active!=null?active:ResourcePacks.CATALOG.get(settings.pack()).orElse(null);
-        return RenderPolicy.rays(settings.rays(), settings.quality(), capabilities(),selected==null?null:selected.definition());
+        var pack=selected==null?null:selected.definition();var caps=capabilities();
+        var key=rayKey;var known=raySelection;
+        if(known!=null && key.same(settings.rays(),settings.quality(),caps,pack))return known;
+        known=RenderPolicy.rays(settings.rays(),settings.quality(),caps,pack);
+        rayKey=new RayKey(settings.rays(),settings.quality(),caps,pack);raySelection=known;
+        return known;
     }
     public static void reloadSettings() { settings = ShaderSettings.load(settingsPath(), settings); reset(); }
     public static void apply(ShaderSettings next) {

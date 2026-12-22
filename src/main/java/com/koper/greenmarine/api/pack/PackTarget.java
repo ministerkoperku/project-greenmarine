@@ -3,8 +3,15 @@ package com.koper.greenmarine.api.pack;
 import java.util.List;
 import java.util.Objects;
 
-/** An initialized pack-owned 2D colour attachment; every write preserves its preceding version. */
-public record PackTarget(PackResources.Format format,int width,int height,float scale,List<Double> clear,boolean clearEachFrame,boolean mipmaps) {
+/**
+ * An initialized pack-owned 2D colour attachment. By default every write preserves its preceding version. Without
+ * preserve, full-screen writes alternate two textures with no copy, as Iris does: a pixel the pass leaves alone keeps
+ * whatever that texture last held, and the pair is reconciled between frames.
+ */
+public record PackTarget(PackResources.Format format,int width,int height,float scale,List<Double> clear,boolean clearEachFrame,boolean mipmaps,boolean preserve) {
+    public PackTarget(PackResources.Format format,int width,int height,float scale,List<Double> clear,boolean clearEachFrame,boolean mipmaps) {
+        this(format,width,height,scale,clear,clearEachFrame,mipmaps,true);
+    }
     public PackTarget(PackResources.Format format,int width,int height,float scale,List<Double> clear,boolean clearEachFrame) {
         this(format,width,height,scale,clear,clearEachFrame,false);
     }

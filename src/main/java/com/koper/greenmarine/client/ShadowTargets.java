@@ -76,7 +76,8 @@ final class ShadowTargets implements AutoCloseable {
     }
 
     boolean owns(GpuTextureView view) {
-        return images.values().stream().anyMatch(image -> image.view == view);
+        for (var image : images.values()) if (image.view == view) return true;
+        return false;
     }
 
     /** Optional Hardware RT presentation pass: blends Vulkan Ray Query sun occlusion and GI bounce without modifying pack shaders. */

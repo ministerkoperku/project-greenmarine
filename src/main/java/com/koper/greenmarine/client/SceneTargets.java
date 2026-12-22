@@ -45,9 +45,28 @@ final class SceneTargets implements AutoCloseable {
     void beginFrame(long epoch,CommandEncoder encoder) {
         if(frameBegun && frameEpoch==epoch)return;
         // Allocation initialized both versions already. Later frames apply their declared frame clears.
-        if(frameBegun)for(var name:required)if(declared.get(name).clearEachFrame())
-            for(var texture:owned.get(name).textures)TargetClears.clear(encoder,texture,declared.get(name));
+        if(frameBegun) {
+            var clears=new ArrayList<TargetClears.Clear>();
+            for(var name:required)if(declared.get(name).clearEachFrame())
+                for(var texture:owned.get(name).textures)clears.add(new TargetClears.Clear(texture,declared.get(name)));
+            TargetClears.clear(encoder,clears);
+        }
+        for(var name:required)if(!declared.get(name).preserve() && versions.rebase(name) && !declared.get(name).clearEachFrame())
+            copy(owned.get(name).textures[1],owned.get(name).textures[0],encoder);
         frameEpoch=epoch;frameBegun=true;
+    }
+    private static void copy(GpuTexture from,GpuTexture to,CommandEncoder encoder) {
+        encoder.copyTextureToTexture(from,to,0,0,0,0,0,to.getWidth(0),to.getHeight(0));
+    }
+    /** World programs draw into the current version; only a target sampled by the same batch needs a separate copy. */
+    List<GpuTextureView> worldWrites(Map<Integer,String> outputs,Set<String> sampled,CommandEncoder encoder) {
+        var result=new ArrayList<GpuTextureView>();
+        for(var name:outputs.values()) {
+            var current=versions.read(name);
+            if(sampled.contains(name)) {var next=versions.write(name);copy(current.texture(),next.texture(),encoder);current=next;}
+            result.add(current);
+        }
+        return List.copyOf(result);
     }
     GpuTextureView read(String name) {return owned.containsKey(name)?versions.read(name):null;}
     List<GpuTextureView> writes(Map<Integer,String> outputs,CommandEncoder encoder) {
@@ -57,7 +76,7 @@ final class SceneTargets implements AutoCloseable {
             if(HostImages.dimensions(previous.texture())!=2 || HostImages.dimensions(next.texture())!=2)throw new IllegalArgumentException("Volume cannot be a colour attachment: "+name);
             if(!RenderSchedule.canCopy(previous.getWidth(0),previous.getHeight(0),previous.texture().getFormat(),next.getWidth(0),next.getHeight(0),next.texture().getFormat()))
                 throw new IllegalStateException("Mismatched feedback pair: "+name);
-            encoder.copyTextureToTexture(previous.texture(),next.texture(),0,0,0,0,0,next.getWidth(0),next.getHeight(0));
+            if(declared.get(name).preserve())copy(previous.texture(),next.texture(),encoder);
             result.add(next);
         }
         return List.copyOf(result);

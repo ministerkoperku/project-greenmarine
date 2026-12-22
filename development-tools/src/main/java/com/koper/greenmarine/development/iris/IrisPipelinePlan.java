@@ -200,7 +200,7 @@ public record IrisPipelinePlan(List<World> worlds, Map<String, String> dimension
     }
 
     private static IrisPreprocess.Result preprocess(IrisSources sources, String path) {
-        return IrisPreprocess.preprocess(markCommentConstants(IrisPreprocess.expandIncludes(sources, path)), IrisStage.of(path), path, IrisCoverage.hostMacros());
+        return IrisPreprocess.preprocess(markCommentConstants(IrisPreprocess.expandIncludes(sources, path)), IrisStage.of(path), path, IrisCoverage.hostMacros(sources));
     }
     private static Stage stage(IrisSources sources, String path, List<Diagnostic> diagnostics, IrisPreprocess.Result known) {
         IrisStage kind = IrisStage.of(path);

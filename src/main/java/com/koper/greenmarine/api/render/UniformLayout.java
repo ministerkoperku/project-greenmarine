@@ -88,10 +88,20 @@ public final class UniformLayout {
     public void write(ByteBuffer target,Map<String,?> values) {
         checkBuffer(target);
         if(values==null||values.size()!=slots.size()||!values.keySet().equals(named.keySet()))throw invalid("values must contain exactly the declared member names");
-        var prepared=new ArrayList<int[]>();for(var slot:slots)prepared.add(prepare(slot,values.get(slot.member().name())));
-        var data=nativeView(target);zero(data,0,byteSize);
-        for(int i=0;i<slots.size();i++)put(data,slots.get(i),prepared.get(i));
+        var ordered=new Object[slots.size()];for(int i=0;i<ordered.length;i++)ordered[i]=values.get(slots.get(i).member().name());
+        writeOrdered(target,ordered);
     }
+    /** Same contract as write, with one value per member in declaration order. */
+    public void writeOrdered(ByteBuffer target,Object[] values) {
+        checkBuffer(target);
+        if(values.length!=slots.size())throw invalid("values must contain exactly the declared members");
+        int total=0;for(var slot:slots)total+=components(slot);
+        var bits=new int[total];int at=0;
+        for(int i=0;i<values.length;i++) {prepare(slots.get(i),values[i],bits,at);at+=components(slots.get(i));}
+        var data=nativeView(target);zero(data,0,byteSize);at=0;
+        for(var slot:slots) {int count=components(slot);put(data,slot,bits,at,count);at+=count;}
+    }
+    private int components(Slot slot){return types.get(slot.member().name()).components()*Math.max(1,slot.member().arrayLength());}
     public void putFloats(ByteBuffer target,String name,float... values){putTyped(target,name,Kind.FLOAT,values);}
     public void putInts(ByteBuffer target,String name,int... values){putTyped(target,name,Kind.INT,values);}
     /** Unsigned values must be in [0, 4294967295]; their raw 32-bit representation is written. */
@@ -99,21 +109,29 @@ public final class UniformLayout {
     public void putBooleans(ByteBuffer target,String name,boolean... values){putTyped(target,name,Kind.BOOL,values);}
     private void putTyped(ByteBuffer target,String name,Kind expected,Object values) {
         var slot=slot(name);if(types.get(name).kind()!=expected)throw invalid("wrong value type for "+name);
-        checkBuffer(target);var prepared=prepare(slot,values);var data=nativeView(target);
-        zero(data,slot.offset(),slot.byteSize());put(data,slot,prepared);
+        checkBuffer(target);var prepared=new int[components(slot)];prepare(slot,values,prepared,0);var data=nativeView(target);
+        zero(data,slot.offset(),slot.byteSize());put(data,slot,prepared,0,prepared.length);
     }
-    private int[] prepare(Slot slot,Object value) {
-        var type=types.get(slot.member().name());int count=type.components()*Math.max(1,slot.member().arrayLength());
+    private void prepare(Slot slot,Object value,int[] bits,int start) {
+        var type=types.get(slot.member().name());int count=components(slot);
         if(value==null)throw invalid("null value for "+slot.member().name());
         boolean array=value.getClass().isArray();boolean list=value instanceof List<?>;
         int length=array?Array.getLength(value):list?((List<?>)value).size():1;
         if(length!=count)throw invalid("member "+slot.member().name()+" needs "+count+" components, received "+length);
-        var bits=new int[count];
+        // The usual host values, without boxing each component.
+        if(type.kind()==Kind.FLOAT && value instanceof float[] floats) {
+            for(int i=0;i<count;i++) {
+                if(!Float.isFinite(floats[i]))throw invalid("nonfinite value for "+slot.member().name());
+                bits[start+i]=Float.floatToRawIntBits(floats[i]);
+            }
+            return;
+        }
+        if(type.kind()==Kind.INT && value instanceof int[] integers) {System.arraycopy(integers,0,bits,start,count);return;}
         for(int i=0;i<count;i++) {
             Object component=array?Array.get(value,i):list?((List<?>)value).get(i):value;
             if(type.kind()==Kind.BOOL) {
                 if(!(component instanceof Boolean flag))throw invalid("member "+slot.member().name()+" requires boolean values");
-                bits[i]=flag?1:0;continue;
+                bits[start+i]=flag?1:0;continue;
             }
             if(!(component instanceof Number number))throw invalid("member "+slot.member().name()+" requires numeric values");
             double numeric=number.doubleValue();
@@ -125,7 +143,7 @@ public final class UniformLayout {
                     ||number instanceof java.math.BigDecimal decimal&&decimal.abs().compareTo(new java.math.BigDecimal((double)Float.MAX_VALUE))>0
                     ||number instanceof java.math.BigInteger integer&&new java.math.BigDecimal(integer.abs()).compareTo(new java.math.BigDecimal((double)Float.MAX_VALUE))>0;
                 if(aboveRange||!Float.isFinite(narrowed)||(narrowed==0&&nonzero))throw invalid("float value out of range for "+slot.member().name());
-                bits[i]=Float.floatToRawIntBits(narrowed);
+                bits[start+i]=Float.floatToRawIntBits(narrowed);
             }else{
                 long integer;
                 try {
@@ -139,19 +157,18 @@ public final class UniformLayout {
                 }catch(ArithmeticException|NumberFormatException invalid){throw invalid("integer value out of range for "+slot.member().name());}
                 long min=type.kind()==Kind.INT?Integer.MIN_VALUE:0,max=type.kind()==Kind.INT?Integer.MAX_VALUE:4294967295L;
                 if(integer<min||integer>max)throw invalid("integer value out of range for "+slot.member().name());
-                bits[i]=(int)integer;
+                bits[start+i]=(int)integer;
             }
         }
-        return bits;
     }
-    private static void put(ByteBuffer data,Slot slot,int[] bits) {
+    private static void put(ByteBuffer data,Slot slot,int[] bits,int start,int count) {
         int perElement=slot.columns()*slot.rows();
-        for(int i=0;i<bits.length;i++) {
+        for(int i=0;i<count;i++) {
             int element=i/perElement,component=i%perElement;
             int at=slot.offset()+element*slot.arrayStride();
             if(slot.matrixStride()!=0)at+=(component/slot.rows())*slot.matrixStride()+(component%slot.rows())*4;
             else at+=component*4;
-            data.putInt(at,bits[i]);
+            data.putInt(at,bits[start+i]);
         }
     }
     private void checkBuffer(ByteBuffer target){if(target==null||target.isReadOnly()||target.limit()<byteSize)throw invalid("destination needs "+byteSize+" writable bytes");}

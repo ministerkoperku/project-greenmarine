@@ -393,7 +393,7 @@ public final class PackRenderer {
         return view;
     }
     /** Shared scene/world feedback storage; returned views remain owned by this renderer. */
-    public static List<GpuTextureView> worldTargetWrites(Map<Integer,String> outputs,CommandEncoder encoder) {return NAMED.writes(outputs,encoder);}
+    public static List<GpuTextureView> worldTargetWrites(Map<Integer,String> outputs,Set<String> sampled,CommandEncoder encoder) {return NAMED.worldWrites(outputs,sampled,encoder);}
     public static void worldTargetPublish(Map<Integer,String> outputs) {NAMED.publish(outputs);}
     public static GpuTextureView worldInput(String producer) {
         return inputView(frame==null?Map.of():frame.outputs,producer);
@@ -472,7 +472,7 @@ public final class PackRenderer {
         var surfaceRayData=voxels==null?null:com.koper.greenmarine.client.rt.RayWorld.surfaceBindings(encoder);
         var heightField=voxels==null?null:com.koper.greenmarine.client.world.WorldPrograms.heightField(encoder);
         var historyData=history==null?null:historyUniform(encoder,history,historyCamera);
-        var descriptor=com.mojang.renderpearl.api.commands.RenderPassDescriptor.builder(()->"GreenMarine shaderpack");
+        var descriptor=com.mojang.renderpearl.api.commands.RenderPassDescriptor.builder(()->"GreenMarine "+fragment);
         for(var output:outputs)descriptor.withColorAttachment(output);
         try (var pass = encoder.createRenderPass(descriptor.build())) {
             pass.setPipeline(compiled); pass.setUniform("MarineFrame",uniform);

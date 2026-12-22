@@ -45,7 +45,7 @@ final class DepthSnapshots implements AutoCloseable {
     }
     boolean required() {return !images.isEmpty();}
     GpuTextureView read(PackDepthSource source) {var image=images.get(source);return image==null?null:image.view;}
-    boolean owns(GpuTextureView view) {return images.values().stream().anyMatch(image->image.view==view);}
+    boolean owns(GpuTextureView view) {for(var image:images.values())if(image.view==view)return true;return false;}
     void afterOpaque(RenderTarget main,CommandEncoder encoder) {
         if(opaque || images.isEmpty())return;
         capture(main,encoder,new ArrayList<>(images.values()));opaque=true;

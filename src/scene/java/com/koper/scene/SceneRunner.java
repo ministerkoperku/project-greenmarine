@@ -21,11 +21,16 @@ public final class SceneRunner {
     private static long last, started = System.nanoTime();
     private static final long[] TIMES = new long[1 << 20];
     private static int count;
+    private static final java.lang.management.ThreadMXBean CPU = java.lang.management.ManagementFactory.getThreadMXBean();
+    private static long cpuLast, cpuTotal;
 
     public static void frame() {
         long now = System.nanoTime();
         if (measuring && last != 0 && count < TIMES.length) TIMES[count++] = now - last;
         last = now;
+        long busy = CPU.getCurrentThreadCpuTime();
+        if (measuring) { if (cpuLast != 0) cpuTotal += busy - cpuLast; cpuLast = busy; }
+        GpuMarks.frame(measuring);
     }
 
     public static void tick(Minecraft client) {
@@ -69,7 +74,7 @@ public final class SceneRunner {
         if (ticks <= settle) return;
         if (!captured) { ticks = settle; return; }
         // The readback stall must not land in the measured window.
-        if (ticks == settle + 10) { count = 0; last = 0; measuring = true; }
+        if (ticks == settle + 10) { count = 0; last = 0; cpuLast = cpuTotal = 0; measuring = true; }
         if (ticks == settle + 10 + measure) {
             measuring = false;
             record(scene.get("name").getAsString(), client);
@@ -133,6 +138,8 @@ public final class SceneRunner {
             double total = Arrays.stream(times).sum() / 1e9;
             out.addProperty("frames", count);
             out.addProperty("fps", round(count / total));
+            out.addProperty("cpuMs", round(cpuTotal / 1e6 / count));
+            if (GpuMarks.ENABLED) out.add("gpu", GpuMarks.report());
             out.addProperty("low1", low(times, .01));
             out.addProperty("low01", low(times, .001));
             out.addProperty("medianMs", round(times[count / 2] / 1e6));

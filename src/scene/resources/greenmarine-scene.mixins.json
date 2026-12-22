@@ -2,6 +2,6 @@
   "required": true,
   "package": "com.koper.scene.mixin",
   "compatibilityLevel": "JAVA_25",
-  "client": ["SceneMinecraftMixin"],
+  "client": ["SceneMinecraftMixin", "SceneGpuMixin", "SceneIrisMixin", "SceneIrisPhaseMixin"],
   "injectors": {"defaultRequire": 1}
 }

@@ -315,6 +315,8 @@ loom {
             if (providers.gradleProperty('demo').isPresent()) programArgs '--demo'
             if (sceneRun) {
                 source sourceSets.scene
+                if (providers.gradleProperty('sceneGpu').isPresent()) vmArg '-Dscene.gpu=true'
+                if (providers.gradleProperty('sceneJfr').isPresent()) vmArg '-XX:StartFlightRecording=settings=profile,dumponexit=true,filename=' + providers.gradleProperty('sceneOutput').get() + '/run.jfr'
                 vmArg '-Dscene.output=' + providers.gradleProperty('sceneOutput').get()
                 vmArg '-Dscene.script=' + providers.gradleProperty('sceneScript').get()
                 programArgs '--quickPlaySingleplayer', providers.gradleProperty('sceneWorld').getOrElse('scene')

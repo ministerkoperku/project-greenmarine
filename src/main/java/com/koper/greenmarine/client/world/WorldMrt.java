@@ -11,16 +11,18 @@ import java.util.*;
 /** Borrows host depth/OIT attachments and owns no GPU resources; SceneTargets owns all named colours. */
 final class WorldMrt {
     interface TargetAccess {
-        List<GpuTextureView> writes(Map<Integer,String> outputs,CommandEncoder encoder);
+        List<GpuTextureView> writes(Map<Integer,String> outputs,Set<String> sampled,CommandEncoder encoder);
         void publish(Map<Integer,String> outputs);
     }
     private final TargetAccess targets;
     WorldMrt() {this(new TargetAccess() {
-        public List<GpuTextureView> writes(Map<Integer,String> outputs,CommandEncoder encoder) {return PackRenderer.worldTargetWrites(outputs,encoder);}
+        public List<GpuTextureView> writes(Map<Integer,String> outputs,Set<String> sampled,CommandEncoder encoder) {return PackRenderer.worldTargetWrites(outputs,sampled,encoder);}
         public void publish(Map<Integer,String> outputs) {PackRenderer.worldTargetPublish(outputs);}
     });}
     WorldMrt(TargetAccess targets) {this.targets=Objects.requireNonNull(targets);}
     private Map<Integer,String> outputs=Map.of();
+    // Outputs that programs of the opaque/translucent batch also sample; only those need a second version.
+    private Set<String> opaqueSampled=Set.of(),translucentSampled=Set.of(),sampled=Set.of();
     private List<GpuTextureView> writes=List.of();
     private GpuTextureView hostColor,hostDepth;
     private String worldColor;
@@ -37,17 +39,27 @@ final class WorldMrt {
         if(required>maxAttachments)throw new IllegalArgumentException("World MRT requires "+required+" colour attachments; host limit is "+maxAttachments);
         var all=new LinkedHashMap<Integer,String>();int slot=0;for(String name:names)all.put(slot++,name);
         outputs=Collections.unmodifiableMap(all);hostColor=host.getColorTextureView();hostDepth=host.getDepthTextureView();
-        begin(encoder);
+        var opaque=new HashSet<String>();var translucent=new HashSet<String>();
+        for(var program:pack.programs())for(String input:program.inputs().values())if(names.contains(input)) {
+            translucent.add(input);
+            boolean late=program.target()==PackProgram.Target.CLOUDS || program.target()==PackProgram.Target.WEATHER
+                || !program.pipelines().isEmpty() && program.pipelines().stream().allMatch(name->name.contains("translucent"));
+            if(!late)opaque.add(input);
+        }
+        opaqueSampled=opaque;translucentSampled=translucent;
+        begin(encoder,opaqueSampled);
     }
-    private void begin(CommandEncoder encoder) {
+    private void begin(CommandEncoder encoder,Set<String> sampled) {
         if(outputs.isEmpty() || batch)return;
-        writes=targets.writes(outputs,encoder);batch=true;
+        this.sampled=sampled;writes=targets.writes(outputs,sampled,encoder);batch=true;
     }
     void publish() {
         pass=false;
-        if(batch) {targets.publish(outputs);batch=false;writes=List.of();}
+        if(batch) {
+            var alternated=new LinkedHashMap<>(outputs);alternated.values().retainAll(sampled);
+            if(!alternated.isEmpty())targets.publish(alternated);batch=false;writes=List.of();}
     }
-    void afterDeferred(CommandEncoder encoder) {begin(encoder);}
+    void afterDeferred(CommandEncoder encoder) {begin(encoder,translucentSampled);}
     boolean active() {return !outputs.isEmpty();}
     boolean pass() {return pass;}
     List<GpuFormat> formats() {return formats;}
@@ -83,5 +95,5 @@ final class WorldMrt {
         formats=List.copyOf(types);pass=true;
         return new RenderPassDescriptor(original.label(),List.copyOf(colors),original.depthAttachment(),original.renderArea());
     }
-    void reset() {outputs=Map.of();writes=List.of();hostColor=hostDepth=null;worldColor=null;batch=pass=false;hostSlots=0;formats=List.of();}
+    void reset() {outputs=Map.of();opaqueSampled=translucentSampled=sampled=Set.of();writes=List.of();hostColor=hostDepth=null;worldColor=null;batch=pass=false;hostSlots=0;formats=List.of();}
 }

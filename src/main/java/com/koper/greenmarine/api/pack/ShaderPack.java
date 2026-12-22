@@ -280,7 +280,7 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
         var result=new LinkedHashMap<String,PackTarget>();
         for(var entry:json.getAsJsonObject("targets").entrySet()) {
             var target=entry.getValue().getAsJsonObject();
-            for(var key:target.keySet())if(!java.util.Set.of("format","size","scale","clear","clearEachFrame","mipmaps").contains(key))throw new IllegalArgumentException("Unknown target property: "+key);
+            for(var key:target.keySet())if(!java.util.Set.of("format","size","scale","clear","clearEachFrame","mipmaps","preserve").contains(key))throw new IllegalArgumentException("Unknown target property: "+key);
             int width=0,height=0;float scale=target.has("scale")?target.get("scale").getAsFloat():1;
             if(target.has("size")) {
                 var size=target.getAsJsonArray("size");
@@ -293,7 +293,7 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
                 for(var component:target.getAsJsonArray("clear"))components.add(component.getAsDouble());
                 clear=components;
             }
-            result.put(entry.getKey(),new PackTarget(value(target,"format",PackResources.Format.RGBA16F),width,height,scale,clear,target.has("clearEachFrame") && target.get("clearEachFrame").getAsBoolean(),target.has("mipmaps") && target.get("mipmaps").getAsBoolean()));
+            result.put(entry.getKey(),new PackTarget(value(target,"format",PackResources.Format.RGBA16F),width,height,scale,clear,target.has("clearEachFrame") && target.get("clearEachFrame").getAsBoolean(),target.has("mipmaps") && target.get("mipmaps").getAsBoolean(),!target.has("preserve") || target.get("preserve").getAsBoolean()));
         }
         return result;
     }

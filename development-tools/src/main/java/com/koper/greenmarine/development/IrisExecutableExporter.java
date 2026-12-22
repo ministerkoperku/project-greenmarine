@@ -27,7 +27,7 @@ public final class IrisExecutableExporter {
             "dhProjection","dhProjectionInverse","dhPreviousProjection","dhNearPlane","dhFarPlane","dhRenderDistance",
             "vxProj","vxProjInv","vxProjPrev",
             "hideGUI","firstPersonCamera","isEyeInWater","feetInWater","vehicleInWater",
-            "relativeEyePosition","relativeVehiclePosition","playerLookVector","vehicleLookVector","isRiding","is_burning","is_hurt","is_invisible",
+            "relativeEyePosition","textureFilteringMode","relativeVehiclePosition","playerLookVector","vehicleLookVector","isRiding","is_burning","is_hurt","is_invisible",
             "is_on_ground","is_sneaking","is_sprinting","temperature","biome","biome_category","biome_precipitation","screenBrightness","lightningBoltPosition",
             "currentPlayerHealth","maxPlayerHealth","currentPlayerAir","blindness","nightVision","darknessFactor","darknessLightFactor",
             "heldItemId","heldItemId2","currentRenderedItemId","entityId","blockEntityId","vehicleId","entityColor",

@@ -56,7 +56,7 @@ public final class PackInputState {
             else if(declarations.containsKey(root(source)))result.put(source,value(evaluated,source));
             else result.put(source,value(environment,source));
         }
-        frame=snapshot;frameSources=sources;frameValues=copy(result);
+        frame=snapshot;frameSources=sources;frameValues=result;
         return copy(frameValues);
     }
     public void reset() {
@@ -70,10 +70,16 @@ public final class PackInputState {
         };
         value(Map.of(declaration.name(),shape),reference);
     }
+    // Every frame asks for the same few hundred references, all fixed by the loaded pack.
+    private static final Map<String,String> ROOTS=new java.util.concurrent.ConcurrentHashMap<>();
     private static String root(String reference) {
+        String known=reference==null?null:ROOTS.get(reference);
+        if(known!=null)return known;
         if(reference==null || !reference.matches("[A-Za-z_][A-Za-z0-9_]*(?:\\.[A-Za-z0-9_]+)*"))
             throw new IllegalArgumentException("Invalid pack input source: "+reference);
-        int dot=reference.indexOf('.');return dot<0?reference:reference.substring(0,dot);
+        int dot=reference.indexOf('.');String root=dot<0?reference:reference.substring(0,dot);
+        if(ROOTS.size()<4096)ROOTS.put(reference,root);
+        return root;
     }
     private static Object value(Map<String,?> values,String reference) {
         String root=root(reference);Object current=values.get(root);

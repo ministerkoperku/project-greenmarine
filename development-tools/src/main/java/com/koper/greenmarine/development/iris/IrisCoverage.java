@@ -17,19 +17,48 @@ public final class IrisCoverage {
     public static Map<String, String> hostMacros() {
         var macros = new LinkedHashMap<String, String>();
         macros.put("MC_VERSION", "260300"); macros.put("MC_GL_VERSION", "460"); macros.put("MC_GLSL_VERSION", "460");
-        macros.put("IS_IRIS", ""); macros.put("IRIS_VERSION", "11200"); macros.put("MC_OS_LINUX", "");
+        macros.put("IS_IRIS", ""); macros.put("IRIS_VERSION", "11107"); macros.put("MC_OS_LINUX", "");
+        macros.put("MC_MIPMAP_LEVEL", "4"); macros.put("MAX_COLOR_BUFFERS", "32"); macros.put("MC_GL_VENDOR_OTHER", ""); macros.put("MC_GL_RENDERER_OTHER", "");
+        macros.put("MC_NORMAL_MAP", ""); macros.put("MC_SPECULAR_MAP", "");
+        macros.put("IRIS_HAS_TRANSLUCENCY_SORTING", ""); macros.put("IRIS_TAG_SUPPORT", "2"); macros.put("IRIS_REQUIRES_SEPARATE_ENTITY_DRAWS", "");
+        for (String extension : GL_EXTENSIONS) macros.put("MC_" + extension, "");
         macros.put("MC_RENDER_QUALITY", "1.0"); macros.put("MC_SHADOW_QUALITY", "1.0"); macros.put("MC_HAND_DEPTH", "0.125");
-        for (String feature : List.of("SSBO", "COMPUTE_SHADERS", "CUSTOM_IMAGES", "SEPARATE_HARDWARE_SAMPLERS")) macros.put("IRIS_FEATURE_" + feature, "");
         String[] stages = {"NONE", "SKY", "SUNSET", "CUSTOM_SKY", "SUN", "MOON", "STARS", "VOID", "TERRAIN_SOLID", "TERRAIN_CUTOUT_MIPPED",
             "TERRAIN_CUTOUT", "ENTITIES", "BLOCK_ENTITIES", "DESTROYED_BLOCKS", "OUTLINE", "DEBUG", "HAND_SOLID", "TERRAIN_TRANSLUCENT",
             "TRIPWIRE", "PARTICLES", "CLOUDS", "RAIN_SNOW", "WORLD_BORDER", "HAND_TRANSLUCENT"};
         for (int i = 0; i < stages.length; i++) macros.put("MC_RENDER_STAGE_" + stages[i], Integer.toString(i));
         return macros;
     }
+    /** Extensions a desktop OpenGL 4.6 driver reports; Iris exposes each one as MC_<name>. */
+    private static final List<String> GL_EXTENSIONS;
+    static {
+        try (var stream = Objects.requireNonNull(IrisCoverage.class.getResourceAsStream("/iris/gl-extensions.txt"))) {
+            GL_EXTENSIONS = new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.UTF_8).lines().filter(line -> !line.isBlank()).toList();
+        } catch (IOException error) { throw new ExceptionInInitializerError(error); }
+    }
+    private static final Set<String> FEATURES = Set.of("SEPARATE_HARDWARE_SAMPLERS", "HIGHER_SHADOWCOLOR", "CUSTOM_IMAGES", "PER_BUFFER_BLENDING", "COMPUTE_SHADERS",
+        "TESSELLATION_SHADERS", "ENTITY_TRANSLUCENT", "REVERSED_CULLING", "BLOCK_EMISSION_ATTRIBUTE", "CAN_DISABLE_WEATHER", "SSBO", "FADE_VARIABLE", "TEXTURE_FILTERING");
+    private static final Map<IrisSources, Map<String, String>> PACK_MACROS = Collections.synchronizedMap(new WeakHashMap<>());
+    /** Host macros plus IRIS_FEATURE_* for exactly the features this pack lists in iris.features.optional. */
+    public static Map<String, String> hostMacros(IrisSources sources) {
+        return PACK_MACROS.computeIfAbsent(sources, key -> {
+            var macros = hostMacros();
+            String raw = sources.text("shaders.properties").orElse("").replaceAll("\\\\\\R\\s*", " ");
+            for (String line : new MiniPreprocessor(macros).process(raw)) {
+                int eq = line.indexOf('=');
+                if (eq <= 0 || !line.substring(0, eq).strip().equals("iris.features.optional")) continue;
+                for (String feature : line.substring(eq + 1).strip().split("\\s+")) {
+                    if (feature.equals("TESSELATION_SHADERS")) feature = "TESSELLATION_SHADERS";
+                    if (FEATURES.contains(feature)) macros.put("IRIS_FEATURE_" + feature, "");
+                }
+            }
+            return Collections.unmodifiableMap(macros);
+        });
+    }
 
     /** Option macros as shaders.properties sees them: the pack's settings files run through the same conditionals. */
     public static Map<String, String> propertyMacros(IrisSources sources) {
-        var pre = new MiniPreprocessor(hostMacros());
+        var pre = new MiniPreprocessor(hostMacros(sources));
         for (String path : sources.textPaths())
             if (path.toLowerCase(Locale.ROOT).contains("setting") && path.endsWith(".glsl")) pre.process(sources.text(path).orElse(""));
         return pre.macros();
@@ -71,7 +100,7 @@ public final class IrisCoverage {
         String expanded;
         try { expanded = IrisPreprocess.expandIncludes(sources, path); }
         catch (IllegalArgumentException e) { return new StageResult(world, program, stage, "include", false, e.getMessage()); }
-        var pre = IrisPreprocess.preprocess(expanded, stage, path, hostMacros());
+        var pre = IrisPreprocess.preprocess(expanded, stage, path, hostMacros(sources));
         if (!pre.success()) return new StageResult(world, program, stage, "preprocess", false, pre.diagnostics());
         IrisTranslator.Translation translation;
         try { translation = IrisTranslator.translate(pre.text(), stage); }

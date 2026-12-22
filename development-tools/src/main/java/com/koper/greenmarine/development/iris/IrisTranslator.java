@@ -157,11 +157,15 @@ public final class IrisTranslator {
             if (has(text, "iris_UV0")) out.append("layout(location = 2) in vec2 iris_UV0;\n");
             if (has(text, "iris_UV2")) out.append("layout(location = 4) in vec2 iris_UV2;\n");
             if (has(text, "iris_Normal")) out.append("layout(location = 5) in vec3 iris_Normal;\n");
+            // Iris provides this one without a declaration in the pack.
+            if (has(text, "mc_chunkFade")) out.append("in float mc_chunkFade;\n");
             if (has(text, "iris_FrontColor")) out.append("out vec4 iris_FrontColor;\n");
             if (has(text, "iris_FogFragCoord")) out.append("out float iris_FogFragCoord;\n");
             if (has(text, "iris_TexCoord")) out.append("out vec4 iris_TexCoord[4];\n");
         }
         if (stage == IrisStage.FRAGMENT) {
+            // Iris provides this one without a declaration in the pack.
+            if (has(text, "mc_chunkFade")) out.append("in float mc_chunkFade;\n");
             if (has(text, "iris_FrontColor")) out.append("in vec4 iris_FrontColor;\n");
             if (has(text, "iris_FogFragCoord")) out.append("in float iris_FogFragCoord;\n");
             if (has(text, "iris_TexCoord")) out.append("in vec4 iris_TexCoord[4];\n");

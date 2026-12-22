@@ -14,12 +14,12 @@ class WorldMrtLayoutTest {
         int[] writes={0},publications={0};
         var colors=List.of(view(GpuFormat.RGBA32_FLOAT),view(GpuFormat.R32_UINT));
         var state=new WorldMrt(new WorldMrt.TargetAccess() {
-            public List<GpuTextureView> writes(Map<Integer,String> outputs,com.mojang.renderpearl.api.commands.CommandEncoder encoder) {writes[0]++;assertEquals(Map.of(0,"A",1,"B"),outputs);return colors;}
-            public void publish(Map<Integer,String> outputs) {publications[0]++;assertEquals(Map.of(0,"A",1,"B"),outputs);}
+            public List<GpuTextureView> writes(Map<Integer,String> outputs,Set<String> sampled,com.mojang.renderpearl.api.commands.CommandEncoder encoder) {writes[0]++;assertEquals(Map.of(0,"A",1,"B"),outputs);return colors;}
+            public void publish(Map<Integer,String> outputs) {publications[0]++;assertEquals(Map.of(0,"A"),outputs);}
         });
         var pack=ShaderPack.parse(com.google.gson.JsonParser.parseString("""
             {"schema":1,"id":"test:world","targets":{"A":{"scale":1},"B":{"scale":1,"format":"r32ui"}},
-             "passes":[],"programs":[{"target":"terrain","fragment":"test:world","outputs":{"0":"A","1":"B"}}]}
+             "passes":[],"programs":[{"target":"terrain","fragment":"test:world","inputs":{"Previous":"A"},"outputs":{"0":"A","1":"B"}}]}
             """).getAsJsonObject());
         var color=view(GpuFormat.RGBA8_UNORM);var depth=view(GpuFormat.D32_FLOAT);
         var host=new com.mojang.blaze3d.pipeline.RenderTarget("test",GpuFormat.RGBA8_UNORM,GpuFormat.D32_FLOAT) {
