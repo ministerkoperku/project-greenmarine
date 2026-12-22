@@ -24,6 +24,14 @@ Iris advances shader time in whole milliseconds per frame and so do we, so
 animation phase and wetness depend on the frame rate; compare scenes with that
 in mind.
 
+Since then: pack options, presets and screens work in game (`IrisOptions`,
+`IrisPackSettings`, `IrisOptionsScreen`); an option change takes about 8 s without
+a restart. The root dev client loads the development mod when its jar has been
+built. Switching packs in game used to leave most terrain unbuilt, because only
+the renderer's meshes were dropped; `TerrainPack` now goes through
+`LevelExtractor.allChanged()`. Scene scripts accept `packs` (switch by id) and
+`click` (press menu buttons by text) to test both the way a player does.
+
 Open: entities, block entities and their voxel writes in the shadow pass;
 entity/blockEntity/item ids and entityColor; centerDepthSmooth (a constant .5);
 midTexCoord/tangent outside terrain; hand programs; dimensions other than the

@@ -22,7 +22,9 @@ public final class IrisImporter {
     private IrisImporter() {}
 
     /** Destination must be a new project directory chosen inside the caller's editable workspace. */
-    public static Report convert(Path source, Path destination) throws IOException {
+    public static Report convert(Path source, Path destination) throws IOException { return convert(source, destination, List.of()); }
+    /** Choices are "profile=NAME" and "OPTION=value"; iris-source/ keeps the untouched originals either way. */
+    public static Report convert(Path source, Path destination, Collection<String> choices) throws IOException {
         Path input = source.toAbsolutePath().normalize(), output = destination.toAbsolutePath().normalize();
         checkAncestors(input); checkAncestors(output);
         if(Files.isDirectory(input,LinkOption.NOFOLLOW_LINKS)&&input.getFileName()!=null&&input.getFileName().toString().equals("shaders"))input=input.getParent();
@@ -40,7 +42,13 @@ public final class IrisImporter {
             }
         }
         if (snapshot.keySet().stream().noneMatch(name -> name.startsWith("shaders/"))) throw new IOException("No Iris shaders/ directory found");
+        var original = snapshot;
+        if (!choices.isEmpty()) {
+            var options = com.koper.greenmarine.development.iris.IrisOptions.read(com.koper.greenmarine.development.iris.IrisSources.of(snapshot));
+            snapshot = new LinkedHashMap<>(options.apply(snapshot, options.choose(choices)));
+        }
         var diagnostics = new ArrayList<String>();
+        if (!choices.isEmpty()) diagnostics.add("Pack options: " + String.join(", ", choices));
         diagnostics.add("Automatic Iris source conversion with native execution requirements checked separately from Vulkan rendering acceptance; not full Iris runtime compatibility.");
         var problems = new LinkedHashSet<String>();
         String candidate = snapshot.containsKey("shaders/final.fsh") ? "shaders/final.fsh" :
@@ -67,7 +75,7 @@ public final class IrisImporter {
         Path staging = Files.createTempDirectory(output.getParent(), ".iris-import-");
         try {
             boolean nativeExecutable=false;
-            for (var entry : snapshot.entrySet()) write(staging.resolve("iris-source").resolve(entry.getKey()), entry.getValue());
+            for (var entry : original.entrySet()) write(staging.resolve("iris-source").resolve(entry.getKey()), entry.getValue());
             try {
                 var project = IrisProjectExporter.export(com.koper.greenmarine.development.iris.IrisSources.of(snapshot), staging);
                 diagnostics.add(project.report());
@@ -75,6 +83,7 @@ public final class IrisImporter {
             } catch (IllegalArgumentException | LinkageError e) {
                 diagnostics.add("Whole-program conversion unavailable: " + e + ". Source snapshot remains preserved.");
             }
+            if (!choices.isEmpty()) write(staging.resolve("conversion/options.txt"), (String.join("\n", choices) + "\n").getBytes(StandardCharsets.UTF_8));
             if (translated != null) write(staging.resolve(runnable && !nativeExecutable ? FRAGMENT : "conversion-candidate/converted.fsh"), translated.getBytes(StandardCharsets.UTF_8));
             if (runnable && !nativeExecutable) {
                 String suffix = UUID.randomUUID().toString().replace("-", "");
@@ -272,13 +281,13 @@ public final class IrisImporter {
             try { Files.createDirectory(at); } catch (FileAlreadyExistsException ex) { if (!Files.isDirectory(at, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Import parent is not a directory", ex); }
         }
     }
-    private static void deleteTree(Path root) throws IOException {
+    static void deleteTree(Path root) throws IOException {
         if (!Files.exists(root, LinkOption.NOFOLLOW_LINKS)) return;
         try (var files = Files.walk(root)) { for (Path file : files.sorted(Comparator.reverseOrder()).toList()) Files.deleteIfExists(file); }
     }
     public static void main(String[] args) throws IOException {
-        if (args.length != 2) throw new IllegalArgumentException("Usage: IrisImporter <iris-directory-or-zip> <new-workspace-project-directory>");
-        var report = convert(Path.of(args[0]), Path.of(args[1]));
+        if (args.length < 2) throw new IllegalArgumentException("Usage: IrisImporter <iris-directory-or-zip> <new-workspace-project-directory> [profile=NAME] [OPTION=value ...]");
+        var report = convert(Path.of(args[0]), Path.of(args[1]), List.of(args).subList(2, args.length));
         System.out.println("Destination: " + report.destination() + "\nRunnable fullscreen candidate: " + report.runnable() + "\nPreserved files: " + report.sourceFiles());
         report.diagnostics().forEach(System.out::println);
     }

@@ -55,9 +55,10 @@ public final class GraphicsStagePipelines {
         try(var stack=MemoryStack.stackPush()) {
             var extra=c.build.intermediate();
             if(c.extraModules.isEmpty())for(var shader:extra) {
-                byte[] bytes=shader.bytes();var words=stack.malloc(bytes.length);words.put(bytes).flip();
-                var moduleInfo=VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(words);var pointer=stack.callocLong(1);
-                int result=vkCreateShaderModule(device,moduleInfo,null,pointer);
+                // Real tessellation and geometry stages are larger than the whole LWJGL thread stack.
+                byte[] bytes=shader.bytes();var words=MemoryUtil.memAlloc(bytes.length);var pointer=stack.callocLong(1);int result;
+                try {result=vkCreateShaderModule(device,VkShaderModuleCreateInfo.calloc(stack).sType$Default().pCode(words.put(bytes).flip()),null,pointer);}
+                finally {MemoryUtil.memFree(words);}
                 if(result!=VK_SUCCESS)throw new IllegalStateException("Intermediate shader module creation failed: "+result);
                 c.extraModules.add(pointer.get(0));
             }

@@ -41,7 +41,15 @@ public final class IrisTranslator {
 
     private IrisTranslator() {}
 
+    private static final Map<IrisStage, Map<String, Translation>> KNOWN = new java.util.concurrent.ConcurrentHashMap<>();
+    /** One conversion links the same stage for its inventory, its outputs and its export; entries live as long as their source text. */
     public static Translation translate(String preprocessed, IrisStage stage) {
+        var known = KNOWN.computeIfAbsent(stage, key -> Collections.synchronizedMap(new WeakHashMap<>()));
+        var translation = known.get(preprocessed);
+        if (translation == null) { translation = translateNow(preprocessed, stage); known.put(preprocessed, translation); }
+        return translation;
+    }
+    private static Translation translateNow(String preprocessed, IrisStage stage) {
         var notes = new ArrayList<String>();
         String text = LINE_DIRECTIVE.matcher(preprocessed).replaceAll("");
         List<Integer> targets = targets(text);

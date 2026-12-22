@@ -243,6 +243,9 @@ loom {
         client {
             programArgs '--username', 'GreenMarineDev'
             vmArg '--enable-native-access=ALL-UNNAMED'
+            // Pack import and its options live in the separate development mod; an ordinary dev client gets it when it has been built.
+            def studio = file("development-tools/build/libs").listFiles()?.findAll { it.name ==~ /greenmarine-development-tools-[0-9].*(?<!-sources)\.jar/ }?.max { it.lastModified() }
+            if (studio != null && sceneRun != 'iris' && !runtimeProbe) vmArg "-Dfabric.addMods=${studio}"
             if (providers.gradleProperty('nativeDisabled').isPresent()) vmArg '-Dgreenmarine.native.disable=true'
             if (providers.gradleProperty('oitProbe').isPresent()) vmArg '-Dgreenmarine.probe.oit=true'
             if (providers.gradleProperty('dynamicRayProbe').isPresent()) vmArg '-Dgreenmarine.probe.dynamic_rays=true'

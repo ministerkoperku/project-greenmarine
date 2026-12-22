@@ -145,12 +145,11 @@ public record IrisPipelinePlan(List<World> worlds, Map<String, String> dimension
 
         var worlds = new ArrayList<World>();
         // Stages are independent of each other; only the assembly below depends on order.
-        var preprocessed = new java.util.concurrent.ConcurrentHashMap<String, IrisPreprocess.Result>();
+        var parsed = new java.util.concurrent.ConcurrentHashMap<String, ParsedStage>();
         sources.textPaths().stream().filter(path -> IrisStage.of(path) != null).toList().parallelStream().forEach(path -> {
-            // A failing source is reported by the ordered pass, with its own diagnostic.
-            try { preprocessed.put(path, preprocess(sources, path)); } catch (RuntimeException reportedLater) { }
+            var own = new ArrayList<Diagnostic>(); parsed.put(path, new ParsedStage(stage(sources, path, own), own));
         });
-        for (String folder : folders) worlds.add(programSet(sources, folder, effective, macros, diagnostics, preprocessed));
+        for (String folder : folders) worlds.add(programSet(sources, folder, effective, macros, diagnostics, parsed));
         diagnostics.add(new Diagnostic("INVENTORY_ONLY", "", "Source inventory does not establish runtime support, resource transitions, GPU barriers, geometry draw ordering or host bindings."));
         for (var world : worlds) if (!world.folder().isEmpty() && world.programs().isEmpty())
             diagnostics.add(new Diagnostic("EMPTY_PROGRAM_SET", world.folder(), "No program sources; explicit dimensions mapped here use the wildcard/root fallback. Empty directories are not represented by IrisSources."));
@@ -158,7 +157,7 @@ public record IrisPipelinePlan(List<World> worlds, Map<String, String> dimension
     }
 
     private static World programSet(IrisSources sources, String folder, Map<String, String> properties,
-                                    Map<String, String> optionMacros, List<Diagnostic> diagnostics, Map<String, IrisPreprocess.Result> preprocessed) {
+                                    Map<String, String> optionMacros, List<Diagnostic> diagnostics, Map<String, ParsedStage> parsed) {
         String prefix = folder.isEmpty() ? "" : folder + "/";
         var paths = new TreeMap<String, List<String>>();
         for (String path : sources.textPaths()) {
@@ -181,7 +180,7 @@ public record IrisPipelinePlan(List<World> worlds, Map<String, String> dimension
             Phase phase = phase(name);
             var stages = new EnumMap<IrisStage, Stage>(IrisStage.class); var computes = new ArrayList<Stage>();
             for (String path : entry.getValue()) {
-                Stage stage = stage(sources, path, diagnostics, preprocessed.get(path));
+                Stage stage = parsed.get(path).stage(); diagnostics.addAll(parsed.get(path).diagnostics());
                 if (stage.kind() == IrisStage.COMPUTE) computes.add(stage); else stages.put(stage.kind(), stage);
             }
             computes.sort(Comparator.comparing(Stage::path));
@@ -202,10 +201,11 @@ public record IrisPipelinePlan(List<World> worlds, Map<String, String> dimension
     private static IrisPreprocess.Result preprocess(IrisSources sources, String path) {
         return IrisPreprocess.preprocess(markCommentConstants(IrisPreprocess.expandIncludes(sources, path)), IrisStage.of(path), path, IrisCoverage.hostMacros(sources));
     }
-    private static Stage stage(IrisSources sources, String path, List<Diagnostic> diagnostics, IrisPreprocess.Result known) {
+    private record ParsedStage(Stage stage, List<Diagnostic> diagnostics) {}
+    private static Stage stage(IrisSources sources, String path, List<Diagnostic> diagnostics) {
         IrisStage kind = IrisStage.of(path);
         try {
-            var result = known != null ? known : preprocess(sources, path);
+            var result = preprocess(sources, path);
             if (!result.success()) {
                 diagnostics.add(new Diagnostic("STAGE_PREPROCESS_FAILED", path, result.diagnostics()));
                 return new Stage(path, kind, false, "", List.of(), Map.of(), Map.of(), result.diagnostics());
@@ -253,7 +253,7 @@ public record IrisPipelinePlan(List<World> worlds, Map<String, String> dimension
         });
     }
 
-    private static Map<String, String> parseProperties(String raw, Map<String, String> macros, List<Property> entries,
+    static Map<String, String> parseProperties(String raw, Map<String, String> macros, List<Property> entries,
                                                        List<Diagnostic> diagnostics, String path) {
         var result = new LinkedHashMap<String, String>();
         for (String line : new MiniPreprocessor(macros).process(raw)) {

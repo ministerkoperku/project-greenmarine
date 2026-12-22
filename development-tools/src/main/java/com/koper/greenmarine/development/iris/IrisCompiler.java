@@ -18,14 +18,16 @@ public final class IrisCompiler {
     }
 
     private static final java.util.concurrent.ConcurrentHashMap<String, Result> SUCCESSES = new java.util.concurrent.ConcurrentHashMap<>();
-    private static final String CACHE = System.getProperty("greenmarine.iris.compileCache");
+    private static volatile String cache = System.getProperty("greenmarine.iris.compileCache");
+    /** Keeps compiled stages between runs, so changing one pack option only compiles the stages it reaches. */
+    public static void cacheDirectory(java.nio.file.Path directory) { cache = directory.toString(); }
 
     /** Identical sources recur across dimensions and passes; only clean successes are reused, so diagnostics keep their own names. */
     private static Result compile(String source, IrisStage stage, String name, boolean automatic) {
         String key = key(source, stage, automatic);
         var known = SUCCESSES.get(key);
         if (known != null) return known;
-        var file = CACHE == null ? null : java.nio.file.Path.of(CACHE, key + ".spv");
+        var file = cache == null ? null : java.nio.file.Path.of(cache, key + ".spv");
         try {
             if (file != null && java.nio.file.Files.exists(file)) return new Result(true, "", java.nio.file.Files.readAllBytes(file));
             var result = compileNow(source, stage, name, automatic);

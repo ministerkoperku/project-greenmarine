@@ -15,7 +15,7 @@ public final class SceneRunner {
     private static JsonObject script;
     private static JsonArray scenes;
     private static final JsonObject REPORT = new JsonObject();
-    private static int index = -1, ticks, warmup;
+    private static int index = -1, ticks, warmup, clicks;
     private static boolean measuring, done, ending, drying;
     private static volatile boolean captured;
     private static long last, started = System.nanoTime();
@@ -68,7 +68,8 @@ public final class SceneRunner {
         if ((System.nanoTime() - started) / 1_000_000_000L > script.get("timeout").getAsLong()) throw new IllegalStateException("Scene run timed out");
         client.options.pauseOnLostFocus = false;
         if (client.level == null || client.player == null || client.getSingleplayerServer() == null) return;
-        if (client.gui.screen() != null) client.gui.setScreen(null);
+        boolean menu = index >= 0 && scenes.get(index).getAsJsonObject().has("click");
+        if (client.gui.screen() != null && !menu) client.gui.setScreen(null);
         client.player.input = new net.minecraft.client.player.ClientInput();
         if (index < 0) {
             if (warmup++ == 0) {
@@ -84,6 +85,7 @@ public final class SceneRunner {
         var scene = scenes.get(index).getAsJsonObject();
         ticks++;
         hold(client, scene);
+        if (menu && !menu(client, scene.getAsJsonArray("click"))) return;
         int settle = scene.has("settle") ? scene.get("settle").getAsInt() : 160;
         int measure = scene.has("measure") ? scene.get("measure").getAsInt() : 100;
         if (ticks == settle) { captured = false; capture(client, scene.get("name").getAsString());
@@ -102,7 +104,8 @@ public final class SceneRunner {
 
     private static void begin(Minecraft client, int next) {
         index = next;
-        ticks = 0;
+        ticks = clicks = 0;
+        client.gui.setScreen(null);
         var scene = scenes.get(next).getAsJsonObject();
         if (scene.has("packs")) scene.getAsJsonArray("packs").forEach(id -> select(id.getAsString()));
         if (scene.has("commands")) scene.getAsJsonArray("commands").forEach(c -> command(client, c.getAsString()));
@@ -110,6 +113,31 @@ public final class SceneRunner {
         command(client, "tp @a " + p.get(0) + " " + p.get(1) + " " + p.get(2) + " " + p.get(3) + " " + p.get(4));
         hud(client, !scene.has("gui") || !scene.get("gui").getAsBoolean());
         restartClock();
+    }
+
+    /** Drives the shader menu by button text, one press every few ticks; "back:" presses with the right button. */
+    private static boolean menu(Minecraft client, JsonArray labels) throws ReflectiveOperationException {
+        if (clicks == 0 && client.gui.screen() == null) {
+            client.gui.setScreen((net.minecraft.client.gui.screens.Screen)Class.forName("com.koper.greenmarine.client.ShaderScreen").getConstructor().newInstance());
+            ticks = 0;
+        }
+        if (clicks < labels.size()) {
+            if (ticks < 5) return false;
+            ticks = 0;
+            String label = labels.get(clicks++).getAsString();
+            boolean back = label.startsWith("back:");
+            String wanted = back ? label.substring(5) : label;
+            var target = client.gui.screen().children().stream().filter(child -> child instanceof net.minecraft.client.gui.components.AbstractWidget widget
+                && widget.active && widget.getMessage().getString().contains(wanted)).map(child -> (net.minecraft.client.gui.components.AbstractWidget)child).findFirst()
+                .orElseThrow(() -> new IllegalStateException("No button: " + wanted));
+            System.out.println("SCENE click " + target.getMessage().getString());
+            var info = new net.minecraft.client.input.MouseButtonInfo(back ? 3 : 1, 0);
+            var event = new net.minecraft.client.input.MouseButtonEvent(target.getX() + 5, target.getY() + 5, info);
+            client.gui.screen().mouseClicked(event, false); client.gui.screen().mouseReleased(event);
+            return false;
+        }
+        if ((boolean)Class.forName("com.koper.greenmarine.development.IrisPackSettings").getMethod("busy").invoke(null)) { ticks = 0; return false; }
+        return true;
     }
 
     /** Switches the GreenMarine pack the way the settings screen does; several ids in a row apply one after another. */

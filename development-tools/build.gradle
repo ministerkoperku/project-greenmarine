@@ -92,6 +92,7 @@ tasks.register('irisConvert', JavaExec) {
     if (providers.gradleProperty('irisCompileCache').isPresent()) systemProperty 'greenmarine.iris.compileCache', providers.gradleProperty('irisCompileCache').get()
     maxHeapSize = '6g'
     args providers.gradleProperty('irisPack').getOrElse(''), providers.gradleProperty('irisDestination').getOrElse('')
+    args providers.gradleProperty('irisOptions').getOrElse('').split(',').findAll { !it.isBlank() }
 }
 
 tasks.register('terrainAdapterFixture', JavaExec) {

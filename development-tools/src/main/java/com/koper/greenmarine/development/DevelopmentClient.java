@@ -23,6 +23,8 @@ public final class DevelopmentClient implements ClientModInitializer {
     @Override public void onInitializeClient() {
         preferences = DevelopmentPreferences.load(gameRoot().resolve("config/greenmarine-development.json"));
         resetWatcher();
+        com.koper.greenmarine.development.iris.IrisCompiler.cacheDirectory(IrisPackSettings.workspace().resolve("compiled"));
+        com.koper.greenmarine.client.ShaderScreen.packSettings = IrisPackSettings::screen;
         LOGGER.info("Development Tools installed; F9 opens the workbench");
     }
     public static Path gameRoot() { return FabricLoader.getInstance().getGameDir(); }

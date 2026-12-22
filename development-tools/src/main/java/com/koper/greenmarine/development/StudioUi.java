@@ -34,7 +34,7 @@ public final class StudioUi {
         @Override public Builder tooltip(Tooltip tooltip){this.tooltip=tooltip;return this;}
         @Override public Button build(){var button=new FlatButton(x,y,w,h,text,action);button.setTooltip(tooltip);return button;}
     }
-    static final class FlatButton extends Button {
+    static class FlatButton extends Button {
         FlatButton(int x,int y,int w,int h,String text,Runnable action){this(x,y,w,h,Component.literal(text),b->action.run());}
         FlatButton(int x,int y,int w,int h,Component text,Button.OnPress action){super(x,y,w,h,text,action,DEFAULT_NARRATION);}
         @Override protected void extractContents(GuiGraphicsExtractor g,int mx,int my,float tick) {

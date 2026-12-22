@@ -18,6 +18,8 @@ public final class ShaderScreen extends Screen {
     private enum View { SETTINGS, PACKS, QUALITY, RAYS, PERFORMANCE, STATUS }
     private record Row(String label,String help,Runnable action,boolean enabled) {}
     private record Metric(String name,PerformanceSamples.Snapshot samples) {}
+    /** Installed importers may open their own settings for a pack they produced; null falls back to its declared parameters. */
+    public static java.util.function.BiFunction<Screen,String,Screen> packSettings=(parent,pack)->null;
     private final Screen parent;
     private View view=View.SETTINGS;
     private int page;
@@ -98,7 +100,9 @@ public final class ShaderScreen extends Screen {
                 rows.add(row("Quality: "+name(settings.quality()),"Controls pack pass quality and ray budget. Higher settings may increase GPU cost.",()->open(View.QUALITY)));
                 rows.add(row("Ray lighting: "+name(settings.rays()),"Select a requested path. Selected path and actual renderer readiness appear in Renderer status.",()->open(View.RAYS)));
                 var pack=ResourcePacks.CATALOG.get(settings.pack());
-                rows.add(new Row("Pack parameters", "Tune this pack's values. Each pack keeps its own overrides.",()->pack.ifPresent(p->minecraft.gui.setScreen(new ParameterScreen(this,p.definition()))),pack.map(p->!p.definition().parameters().isEmpty()).orElse(false)));
+                var imported=packSettings.apply(this,settings.pack());
+                if(imported!=null)rows.add(row("Pack settings and presets","The pack's own options, screens and presets.",()->minecraft.gui.setScreen(imported)));
+                else rows.add(new Row("Pack parameters", "Tune this pack's values. Each pack keeps its own overrides.",()->pack.ifPresent(p->minecraft.gui.setScreen(new ParameterScreen(this,p.definition()))),pack.map(p->!p.definition().parameters().isEmpty()).orElse(false)));
                 rows.add(row("Performance", "Separate CPU and GPU measurements, refreshed twice per second. These are stage costs, not total frame time.",()->open(View.PERFORMANCE)));
                 rows.add(row("Renderer status",ShaderRuntime.status().detail()+"\n"+ShaderRuntime.rays().reason(),()->open(View.STATUS)));
             }

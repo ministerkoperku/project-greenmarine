@@ -78,7 +78,8 @@ public final class IrisCoverage {
         var macros = propertyMacros(sources);
         var properties = properties(sources, macros);
         var evaluator = new MiniPreprocessor(macros);
-        var results = new ArrayList<StageResult>();
+        record Task(String world, String program, String path) {}
+        var tasks = new ArrayList<Task>();
         for (String world : WORLDS) {
             var programs = new TreeMap<String, List<String>>();
             for (String path : sources.textPaths()) {
@@ -89,10 +90,15 @@ public final class IrisCoverage {
             for (var program : programs.entrySet()) {
                 String enabled = properties.get("program." + world + "/" + program.getKey() + ".enabled");
                 if (enabled != null && (enabled.equals("false") || (!enabled.equals("true") && !evaluator.truthy(enabled)))) continue;
-                for (String path : program.getValue()) results.add(stage(sources, world, program.getKey(), path, dump));
+                for (String path : program.getValue()) tasks.add(new Task(world, program.getKey(), path));
             }
         }
-        return results;
+        try {
+            return tasks.parallelStream().map(task -> {
+                try { return stage(sources, task.world(), task.program(), task.path(), dump); }
+                catch (IOException error) { throw new java.io.UncheckedIOException(error); }
+            }).toList();
+        } catch (java.io.UncheckedIOException error) { throw error.getCause(); }
     }
 
     private static StageResult stage(IrisSources sources, String world, String program, String path, Path dump) throws IOException {

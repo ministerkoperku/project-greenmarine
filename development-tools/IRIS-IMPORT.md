@@ -83,8 +83,22 @@ and the remaining original hand-depth requirements. Hand/shadow/entity programs
 still need their own host adapters; sampled-depth evidence does not qualify the
 entire Eclipse pack as runnable.
 
-Full entity/item/hand/shadow dispatch, dimension and
-option/profile switching and the remaining
+## Pack options and presets
+
+Options are read by Iris's rules: referenced `#define` switches, `#define` values
+and known constants with a `[...]` choice list. Presets, screens, sliders and names
+come from `shaders.properties` and `lang/en_us.lang`. A choice rewrites the declaring
+line before conversion, so `iris-source/` always keeps the untouched originals.
+
+In game: Shaders > **Pack settings and presets**. Left click steps forward, right
+click back; **Apply** converts in the background and swaps the project when it
+succeeds. The replaced project stays in `shaderpacks/.greenmarine-work/previous-*`
+until the next change. Compiled stages are cached in `.greenmarine-work/compiled`.
+
+From the command line, add `-PirisOptions=profile=NAME,OPTION=value` to `irisConvert`.
+
+Full entity/item/hand/shadow dispatch, dimension
+switching and the remaining
 resource/integration semantics are unfinished. Unsupported requirements prevent
 selectable publication; original shaders, licenses and candidates remain editable.
 The older single-pass candidate, when available, stays under
