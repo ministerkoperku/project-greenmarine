@@ -12,8 +12,8 @@ dumps. `HITCH` log lines give a slow frame's CPU time and collections;
 `-PsceneGpu=1` and `-PsceneJfr=1` add GPU timings and a recording.
 
 Result over 11 scenes at 1898x1026 (Vulkan GreenMarine / OpenGL Iris 1.11.7 +
-Sodium): average fps is 1-9% higher in every scene. 1% lows are mixed, within
-about 12% either way. The 0.1% low is decided by whether a collection lands in
+Sodium): average fps is 1-9% higher in every scene. 1% lows in the last run
+are ahead in six scenes and up to 5% behind in the other five. The 0.1% low is decided by whether a collection lands in
 the five-second window: in both renderers every traced frame over 6 ms coincided
 with one. GreenMarine still allocates more (about 90 against 54 MB/s on the
 render thread while turning).
