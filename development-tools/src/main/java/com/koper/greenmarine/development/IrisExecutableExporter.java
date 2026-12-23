@@ -39,7 +39,16 @@ public final class IrisExecutableExporter {
         HOSTS=Collections.unmodifiableSet(hosts);
     }
     /** MC_RENDER_STAGE_* of families that Iris always draws in one phase. */
-    private static final Map<String,String> FAMILY_STAGES=Map.of("entity","11","particles","19","clouds","20","weather","21");
+    private static final Map<String,String> FAMILY_STAGES=Map.of("entity","11","hand","16","particles","19","clouds","20","weather","21","hand_water","23");
+    /** One world shader family: the program Iris asks for, the host draws it covers and Iris's default alpha test. */
+    private record Family(String request,String target,List<String> pipelines,Float alpha) {}
+    private static final List<String> TRANSLUCENT_ENTITIES=List.of("minecraft:pipeline/entity_translucent","minecraft:pipeline/entity_translucent_cull","minecraft:pipeline/entity_shadow",
+        "minecraft:pipeline/item_translucent","minecraft:pipeline/item_translucent_glint","minecraft:pipeline/breeze_wind","minecraft:pipeline/banner_pattern");
+    private static final List<Family> FAMILIES=List.of(new Family("gbuffers_block","block",List.of(),.1f),
+        new Family("gbuffers_entities_translucent","entity",TRANSLUCENT_ENTITIES,.1f),new Family("gbuffers_spidereyes","entity",List.of("minecraft:pipeline/eyes"),1e-4f),
+        new Family("gbuffers_entities","entity",List.of(),.1f),new Family("gbuffers_hand","hand",List.of(),.1f),new Family("gbuffers_hand_water","hand_water",List.of(),.1f),
+        new Family("gbuffers_skybasic","sky",List.of(),null),new Family("gbuffers_clouds","clouds",List.of(),.1f),new Family("gbuffers_weather","weather",List.of(),.1f),
+        new Family("gbuffers_particles_translucent","particles",List.of("minecraft:pipeline/translucent_particle"),.1f),new Family("gbuffers_particles","particles",List.of(),.1f));
     private static final Map<String,String> COLOR_ALIASES=Map.of("gcolor","colortex0","gdepth","colortex1","gnormal","colortex2","composite","colortex3","gaux1","colortex4","gaux2","colortex5","gaux3","colortex6","gaux4","colortex7");
     @FunctionalInterface public interface Output {
         void write(String relative,String text) throws IOException;
@@ -97,9 +106,10 @@ public final class IrisExecutableExporter {
             var programs=new JsonArray();manifest.add("programs",programs);
             var terrainRoutes=new LinkedHashMap<String,List<String>>();
             IrisNativeTerrain.REQUESTS.forEach((pipeline,requested)->world.resolve(requested).ifPresent(p->terrainRoutes.computeIfAbsent(p.name(),key->new ArrayList<>()).add(pipeline)));
-            var familyRoutes=new LinkedHashMap<String,String>();
-            Map.of("gbuffers_block","block","gbuffers_entities","entity","gbuffers_skybasic","sky","gbuffers_clouds","clouds","gbuffers_weather","weather","gbuffers_particles","particles")
-                .forEach((req,target)->world.resolve(req).ifPresent(p->{if(!terrainRoutes.containsKey(p.name()))familyRoutes.putIfAbsent(p.name(),target);}));
+            var familyRoutes=new LinkedHashMap<String,List<Family>>();
+            FAMILIES.forEach(family->world.resolve(family.request()).ifPresent(p->{if(!terrainRoutes.containsKey(p.name()))familyRoutes.computeIfAbsent(p.name(),key->new ArrayList<>()).add(family);}));
+            // A pipeline-specific family that falls back to the general program of its target needs no copy of it.
+            familyRoutes.values().forEach(families->families.removeIf(f->!f.pipelines().isEmpty() && families.stream().anyMatch(g->g.pipelines().isEmpty() && g.target().equals(f.target()))));
             if(!terrainRoutes.isEmpty()) {
                 manifest.add("terrain",IrisNativeTerrain.capture(sources,plan,diagnostics));
                 if(lowered.targets().has("colortex0"))manifest.addProperty("worldColor","colortex0");
@@ -158,11 +168,18 @@ public final class IrisExecutableExporter {
                             }
                         } else {
                             // Non-terrain world family (block, entity, sky, clouds, weather, particles) uses DynamicTransforms + Projection.
-                            String familyTarget=familyRoutes.get(program.name());
-                            var linked=IrisTerrainAdapter.adaptNonTerrain(original,familyTarget,profile,IrisTerrainAdapter.ClipDepth.ZERO_TO_ONE_REVERSED,FAMILY_STAGES.containsKey(familyTarget)?Map.of("renderStage",FAMILY_STAGES.get(familyTarget)):Map.of()).program();
-                            var emitted=pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,resources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics);
-                            for(String key:List.of("name","phase","stage","vertices"))emitted.remove(key);
-                            emitted.addProperty("target",familyTarget);programs.add(emitted);
+                            for(var family:familyRoutes.get(program.name())) {
+                                Float alpha=IrisNativeTerrain.alphaTest(plan.renderSettings().get("alphaTest."+program.name()),family.alpha());
+                                var constants=new LinkedHashMap<String,String>();
+                                if(FAMILY_STAGES.containsKey(family.target()))constants.put("renderStage",FAMILY_STAGES.get(family.target()));
+                                constants.put("alphaTestRef",Float.toString(alpha==null?0f:alpha));
+                                var linked=IrisTerrainAdapter.adaptNonTerrain(original,family.target().startsWith("hand")?"entity":family.target(),profile,IrisTerrainAdapter.ClipDepth.ZERO_TO_ONE_REVERSED,constants,alpha).program();
+                                var emitted=pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,resources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics);
+                                for(String key:List.of("name","phase","stage","vertices"))emitted.remove(key);
+                                emitted.addProperty("target",family.target());
+                                if(!family.pipelines().isEmpty()) {var selectors=new JsonArray();family.pipelines().forEach(selectors::add);emitted.add("pipelines",selectors);}
+                                programs.add(emitted);
+                            }
                         }
                     }catch(IllegalArgumentException unsupported){diagnostics.add(program.name()+": "+unsupported.getMessage());}
                     continue;

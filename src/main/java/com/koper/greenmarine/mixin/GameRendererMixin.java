@@ -20,6 +20,7 @@ public abstract class GameRendererMixin {
     @Inject(method = "render3dHud", at = @At("HEAD"))
     private void greenmarine$render(CallbackInfo ci) {
         com.koper.greenmarine.client.world.WorldPrograms.renderDistant((GameRenderer)(Object)this);
+        com.koper.greenmarine.client.world.HandPass.renderTranslucent((GameRenderer)(Object)this);
         com.koper.greenmarine.client.world.WorldPrograms.finishWorld();
         com.koper.greenmarine.client.ShaderRuntime.frameStatus();
         com.koper.greenmarine.api.render.MarineRenderer.render(com.koper.greenmarine.api.render.MarineRenderer.Stage.BEFORE_LIGHTING, (GameRenderer)(Object)this);
@@ -27,6 +28,11 @@ public abstract class GameRendererMixin {
         com.koper.greenmarine.api.render.MarineRenderer.render(com.koper.greenmarine.api.render.MarineRenderer.Stage.BEFORE_PACKS, (GameRenderer)(Object)this);
         PackRenderer.renderScene((GameRenderer)(Object)this);
         com.koper.greenmarine.api.render.MarineRenderer.render(com.koper.greenmarine.api.render.MarineRenderer.Stage.AFTER_PACKS, (GameRenderer)(Object)this);
+    }
+
+    @Inject(method = "renderItemInHand", at = @At("HEAD"), cancellable = true)
+    private void greenmarine$packHand(CallbackInfo ci) {
+        if (com.koper.greenmarine.client.world.HandPass.consume()) ci.cancel();
     }
 
     // Always-on-top gizmos otherwise clear the world's depth before our post effects.
@@ -62,6 +68,7 @@ public abstract class GameRendererMixin {
     @Inject(method = "close", at = @At("HEAD"))
     private void greenmarine$close(CallbackInfo ci) {
         VulkanHost.reset();
+        com.koper.greenmarine.client.world.HandPass.close();
         GreenMarineClient.close();
     }
 }

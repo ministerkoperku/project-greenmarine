@@ -174,7 +174,7 @@ public final class WorldPrograms {
     }
     public static CompiledRenderPipeline select(CompiledRenderPipeline original) {
         if(!enabled() || !(original instanceof FrontendRenderPipeline front) || OWNED.contains(original))return original;
-        var variants=captureMode?CAPTURE_VARIANTS:VARIANTS;var variantKey=front.name()+(MRT.pass() && !captureMode?"|mrt:"+MRT.signature():"");var cached=variants.get(variantKey);if(cached!=null)return cached;
+        var variants=captureMode?CAPTURE_VARIANTS:VARIANTS;var variantKey=front.name()+HandPass.variant()+(MRT.pass() && !captureMode?"|mrt:"+MRT.signature():"");var cached=variants.get(variantKey);if(cached!=null)return cached;
         if(HOST.isEmpty()) {for(var pipeline:RenderPipelines.requiredPipelines())HOST.put(pipeline.getLocation().toString(),pipeline);for(var pipeline:RenderPipelines.optionalPipelines())HOST.put(pipeline.getLocation().toString(),pipeline);}
         var sodiumHost=SodiumCompatibility.find(front.name());
         var host=sodiumHost!=null?sodiumHost:HOST.get(front.name());
@@ -225,7 +225,7 @@ public final class WorldPrograms {
         if(pipeline.getLocation().getPath().contains("weather"))return PackProgram.Target.WEATHER;
         if(name.equals("core/terrain"))return PackProgram.Target.TERRAIN;
         if(name.equals("core/block"))return PackProgram.Target.BLOCK;
-        if(name.startsWith("core/entity"))return PackProgram.Target.ENTITY;
+        if(name.startsWith("core/entity") || name.equals("core/item"))return HandPass.target(PackProgram.Target.ENTITY);
         if(name.equals("core/sky"))return PackProgram.Target.SKY;
         if(name.contains("clouds"))return PackProgram.Target.CLOUDS;
         if(name.equals("core/weather"))return PackProgram.Target.WEATHER;
@@ -268,6 +268,13 @@ public final class WorldPrograms {
         }
         program.uniforms().forEach((binding,resource)->pass.setUniform(binding,PackRenderer.worldUniform(resource)));
         PackCompute.bindRaster(pass);
+    }
+    private static final Map<Integer,com.mojang.renderpearl.api.textures.GpuSampler> TERRAIN_SAMPLERS=new HashMap<>();
+    /** The host samples its atlas linearly and sharpens in its own shader; pack terrain programs expect plain texels, as Iris on Sodium gives them. */
+    public static com.mojang.renderpearl.api.textures.GpuSampler terrainSampler(com.mojang.renderpearl.api.textures.GpuSampler host) {
+        if(!enabled() || !ShaderRuntime.active().definition().terrain().enabled())return host;
+        return TERRAIN_SAMPLERS.computeIfAbsent(host.getMaxAnisotropy(),anisotropy->RenderSystem.getDevice().createSampler(com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,
+            com.mojang.renderpearl.api.textures.AddressMode.CLAMP_TO_EDGE,FilterMode.NEAREST,FilterMode.NEAREST,anisotropy,OptionalDouble.empty()));
     }
     static GpuTextureView pbrSpecular(CommandEncoder encoder) {return PBR.specular(encoder);}
     static GpuTextureView pbrNormal(CommandEncoder encoder) {return PBR.normal(encoder);}

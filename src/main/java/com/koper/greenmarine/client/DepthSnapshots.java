@@ -21,7 +21,9 @@ final class DepthSnapshots implements AutoCloseable {
     private final Map<PackDepthSource,Owned> images=new EnumMap<>(PackDepthSource.class);
     private final Map<Integer,CompiledRenderPipeline> pipelines=new HashMap<>();
     private int width,height;
-    private boolean opaque,worldAtOpaque;
+    private boolean opaque,worldAtOpaque,hand;
+    /** Set when the pack draws the first-person hand itself: only then do the two opaque sources differ. */
+    void separateHand(boolean separate) {hand=separate;}
 
     void prepare(Set<PackDepthSource> required,RenderTarget main,CommandEncoder encoder) {prepare(required,true,true,main,encoder);}
     /**
@@ -29,7 +31,7 @@ final class DepthSnapshots implements AutoCloseable {
      * worldAtOpaque: something samples world depth between that boundary and the end of the world.
      */
     void prepare(Set<PackDepthSource> sources,boolean early,boolean worldAtOpaque,RenderTarget main,CommandEncoder encoder) {
-        // Both opaque sources are taken at the same boundary, so they are one image.
+        // Without a hand between them both opaque sources are taken at the same boundary, so they are one image.
         var required=EnumSet.noneOf(PackDepthSource.class);for(var source:sources)required.add(shared(source));
         this.worldAtOpaque=worldAtOpaque;boolean created=false;
         if(required.isEmpty()) {close();return;}
@@ -52,13 +54,17 @@ final class DepthSnapshots implements AutoCloseable {
         if(early || created)for(var image:images.values())encoder.clearColorTexture(image.texture,new Vector4f(1));
     }
     boolean required() {return !images.isEmpty();}
-    private static PackDepthSource shared(PackDepthSource source) {return source==PackDepthSource.OPAQUE_NO_HAND?PackDepthSource.OPAQUE:source;}
+    private PackDepthSource shared(PackDepthSource source) {return !hand && source==PackDepthSource.OPAQUE_NO_HAND?PackDepthSource.OPAQUE:source;}
     GpuTextureView read(PackDepthSource source) {var image=images.get(shared(source));return image==null?null:image.view;}
     boolean owns(GpuTextureView view) {for(var image:images.values())if(image.view==view)return true;return false;}
+    void beforeHand(RenderTarget main,CommandEncoder encoder) {
+        var image=hand?images.get(PackDepthSource.OPAQUE_NO_HAND):null;
+        if(image!=null)capture(main,encoder,List.of(image));
+    }
     void afterOpaque(RenderTarget main,CommandEncoder encoder) {
         if(opaque || images.isEmpty())return;
         var outputs=new ArrayList<Owned>();
-        images.forEach((source,image)->{if(source!=PackDepthSource.WORLD || worldAtOpaque)outputs.add(image);});
+        images.forEach((source,image)->{if(source==PackDepthSource.OPAQUE || source==PackDepthSource.WORLD && worldAtOpaque)outputs.add(image);});
         if(!outputs.isEmpty())capture(main,encoder,outputs);
         opaque=true;
     }

@@ -43,7 +43,7 @@ final class WorldMrt {
         // Host pipelines without a pack program still draw into the main colour.
         var drawn=new HashSet<String>();if(worldColor!=null)drawn.add(worldColor);
         for(var program:pack.programs()) {
-            boolean late=program.target()==PackProgram.Target.CLOUDS || program.target()==PackProgram.Target.WEATHER
+            boolean late=program.target()==PackProgram.Target.CLOUDS || program.target()==PackProgram.Target.WEATHER || program.target()==PackProgram.Target.HAND_WATER
                 || !program.pipelines().isEmpty() && program.pipelines().stream().allMatch(name->name.contains("translucent"));
             if(!late)drawn.addAll(program.outputs().values());
             for(String input:program.inputs().values())if(names.contains(input)) {

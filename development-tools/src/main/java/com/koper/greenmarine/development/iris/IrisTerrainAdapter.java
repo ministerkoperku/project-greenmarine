@@ -90,6 +90,9 @@ public final class IrisTerrainAdapter {
         return adaptNonTerrain(linked, target, profile, depth, Map.of());
     }
     public static Adaptation adaptNonTerrain(IrisProgramLinker.Program linked, String target, ColorProfile profile, ClipDepth depth, Map<String,String> constants) {
+        return adaptNonTerrain(linked, target, profile, depth, constants, null);
+    }
+    public static Adaptation adaptNonTerrain(IrisProgramLinker.Program linked, String target, ColorProfile profile, ClipDepth depth, Map<String,String> constants, Float alphaReference) {
         Objects.requireNonNull(linked); Objects.requireNonNull(target); Objects.requireNonNull(profile); Objects.requireNonNull(depth);
         if (!linked.stages().containsKey(IrisStage.VERTEX)) throw invalid("requires a vertex program");
         IrisStage rasterOutput = linked.stages().containsKey(IrisStage.GEOMETRY) ? IrisStage.GEOMETRY
@@ -112,6 +115,7 @@ public final class IrisTerrainAdapter {
             else if (entry.getKey() == rasterOutput && rasterOutput == IrisStage.TESS_EVALUATION) source = finalMain(source, depth);
             else if (entry.getKey() == IrisStage.GEOMETRY) source = geometry(source, depth);
             if (entry.getKey() == IrisStage.FRAGMENT && depth == ClipDepth.ZERO_TO_ONE_REVERSED) source = IrisFragmentDepth.adapt(source);
+            if (entry.getKey() == IrisStage.FRAGMENT && alphaReference != null) source = alphaTest(source, alphaReference);
             source = UNIFORM_BLOCK.matcher(source).replaceAll(Matcher.quoteReplacement(uniformBlock));
             source = constants(source, linked, constants);
             for (String name : HOST_MATRICES) source = source.replaceAll("\\b" + name + "\\b", Matcher.quoteReplacement(nonTerrainMatrix(name)));

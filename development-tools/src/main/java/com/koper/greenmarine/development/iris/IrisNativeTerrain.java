@@ -22,12 +22,12 @@ public final class IrisNativeTerrain {
     /** Iris's own defaults per terrain layer; alphaTest.<program> in shaders.properties overrides them. */
     public static IrisTerrainAdapter.Draw draw(IrisPipelinePlan plan,String program,String pipeline,boolean shadow) {
         boolean cutout=pipeline.contains("cutout"),translucent=pipeline.contains("translucent");
-        Float alpha=alphaTest(plan.renderSettings().get("alphaTest."+program),cutout?Float.valueOf(.5f):translucent?Float.valueOf(.1f):null);
+        Float alpha=alphaTest(plan.renderSettings().get("alphaTest."+program),cutout?Float.valueOf(.5f):translucent?Float.valueOf(shadow?.1f:1e-4f):null);
         // Iris draws the whole opaque shadow group in its solid phase.
         int stage=translucent?17:cutout && !shadow?10:8;
         return new IrisTerrainAdapter.Draw(true,alpha,Map.of("renderStage",Integer.toString(stage),"alphaTestRef",Float.toString(alpha==null?0f:alpha)));
     }
-    static Float alphaTest(String property,Float fallback) {
+    public static Float alphaTest(String property,Float fallback) {
         if(property==null)return fallback;
         String[] parts=property.strip().split("\\s+");
         if(parts[0].equalsIgnoreCase("off") || parts[0].equalsIgnoreCase("false") || parts[0].equalsIgnoreCase("ALWAYS"))return null;

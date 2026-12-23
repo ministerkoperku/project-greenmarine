@@ -24,7 +24,7 @@ public record PackProgram(Target target, String vertex, String fragment, boolean
     public PackProgram(Target target,String vertex,String fragment,boolean worldRays,String surface,boolean surfaceOnly) {this(target,vertex,fragment,worldRays,surface,surfaceOnly,false);}
     public PackProgram(Target target,String vertex,String fragment,boolean worldRays) {this(target,vertex,fragment,worldRays,null,false);}
     public PackProgram(Target target,String vertex,String fragment,boolean worldRays,String surface) {this(target,vertex,fragment,worldRays,surface,false);}
-    public enum Target { TERRAIN, BLOCK, ENTITY, SKY, CLOUDS, WEATHER, PARTICLES, BACKGROUND, SHADOW }
+    public enum Target { TERRAIN, BLOCK, ENTITY, SKY, CLOUDS, WEATHER, PARTICLES, BACKGROUND, SHADOW, HAND, HAND_WATER }
     static boolean defaultSurfaceBeforeTerrain(String fragment,String surface) {
         return "greenmarine:core/solstice_terrain".equals(fragment) && "greenmarine:core/solstice_surface".equals(surface);
     }

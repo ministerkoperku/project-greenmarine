@@ -18,4 +18,10 @@ class PackRaySelectionTest {
         assertEquals(RayMode.OFF,RenderPolicy.rays(RayMode.AUTO,Quality.LOW,caps,pack(PackPass.Requirement.HARDWARE_RT)).effective());
         assertEquals(RayMode.HARDWARE,RenderPolicy.rays(RayMode.HARDWARE,Quality.ULTRA,caps).effective());
     }
+    @Test void packsReadingTheirOwnShadowMapGetNoRaysOverTheirImage() {
+        var pack=new ShaderPack("test:shadowed","Shadowed",null,List.of(),List.of(new PackPass("light",PackPass.Stage.SCENE,
+            "test:light",null,PackPass.Requirement.NONE,Quality.LOW,1,null,PackPass.Format.SCENE,false,java.util.Map.of("shadowtex0","shadow_depth0"))));
+        for(var requested:List.of(RayMode.AUTO,RayMode.HARDWARE,RayMode.VOXEL))
+            assertEquals(RayMode.OFF,RenderPolicy.rays(requested,Quality.ULTRA,caps,pack).effective());
+    }
 }

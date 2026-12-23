@@ -2,6 +2,7 @@ package com.koper.greenmarine.client;
 
 import com.koper.greenmarine.GreenMarine;
 import com.koper.greenmarine.api.pack.*;
+import com.koper.greenmarine.client.world.HandPass;
 import com.mojang.blaze3d.pipeline.TextureTarget;
 import com.mojang.blaze3d.systems.RenderSystem;
 import com.mojang.renderpearl.api.GpuFormat;
@@ -202,6 +203,7 @@ public final class PackRenderer {
             if(needs==null || needs.pack!=ShaderRuntime.active() || needs.schedule!=schedule)needs=needs(ShaderRuntime.active(),schedule);
             NAMED.ensure(ShaderRuntime.active().definition().targets(),needs.targets,main.width,main.height,Minecraft.getInstance().level,encoder);
             NAMED.beginFrame(frameEpoch,encoder);
+            DEPTHS.separateHand(ShaderRuntime.active().definition().programs().stream().anyMatch(program->program.target()==PackProgram.Target.HAND));
             DEPTHS.prepare(needs.depths,needs.depthEarly,needs.worldAtOpaque,main,encoder);
             var shadow=ShaderRuntime.active().definition().shadow();
             SHADOWS.prepare(needs.shadows,shadow,encoder);
@@ -288,6 +290,10 @@ public final class PackRenderer {
         if(!usable() || frame==null)return;
         long started=System.nanoTime();
         try {
+            if(HandPass.owned()) {
+                DEPTHS.beforeHand(frame.renderer.mainRenderTarget(),RenderSystem.getDevice().createCommandEncoder());
+                HandPass.render(frame.renderer,false);
+            }
             DEPTHS.afterOpaque(frame.renderer.mainRenderTarget(),RenderSystem.getDevice().createCommandEncoder());
             com.koper.greenmarine.client.world.WorldPrograms.beforeDeferred();
             runPhase(PackPass.Phase.DEFERRED);
