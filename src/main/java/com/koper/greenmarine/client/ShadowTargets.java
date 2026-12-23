@@ -24,7 +24,6 @@ final class ShadowTargets implements AutoCloseable {
     private final Map<PackShadowSource, Owned> images = new EnumMap<>(PackShadowSource.class);
     private final com.koper.greenmarine.client.world.ShadowPass pass = new com.koper.greenmarine.client.world.ShadowPass();
     private PackShadow shadow;
-    private final Map<GpuFormat, CompiledRenderPipeline> rtPresentPipelines = new HashMap<>();
 
     boolean active() { return !images.isEmpty(); }
 
@@ -80,89 +79,9 @@ final class ShadowTargets implements AutoCloseable {
         return false;
     }
 
-    /** Optional Hardware RT presentation pass: blends Vulkan Ray Query sun occlusion and GI bounce without modifying pack shaders. */
-    void presentWithHardwareRt(CommandEncoder encoder, GpuTextureView target, GpuTextureView sceneColor,
-                               GpuTextureView forwardDepth, GpuTextureView rayLighting, GpuTextureView rayNormalDepth) {
-        var format = target.texture().getFormat();
-        var pipeline = rtPresentPipelines.computeIfAbsent(format, this::compileRtPresent);
-        var linear = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.LINEAR);
-        var nearest = RenderSystem.getSamplerCache().getClampToEdge(FilterMode.NEAREST);
-        var descriptor = RenderPassDescriptor.builder(() -> "GreenMarine Hardware RT integration")
-            .withColorAttachment(target).build();
-        try (var pass = encoder.createRenderPass(descriptor)) {
-            pass.setPipeline(pipeline);
-            pass.setUniform("SceneColor", sceneColor, linear);
-            pass.setUniform("ForwardDepth", forwardDepth != null ? forwardDepth : rayNormalDepth, nearest);
-            pass.setUniform("RayLighting", rayLighting, linear);
-            pass.setUniform("RayNormalDepth", rayNormalDepth, nearest);
-            pass.draw(3, 1, 0, 0);
-        }
-    }
-
-    private CompiledRenderPipeline compileRtPresent(GpuFormat format) {
-        var vertex = Identifier.parse("greenmarine:rt_present_vertex");
-        var fragment = Identifier.parse("greenmarine:rt_present_" + format.name().toLowerCase(Locale.ROOT));
-        var layout = BindGroupLayout.builder()
-            .withUniform("SceneColor", UniformType.COMBINED_IMAGE_SAMPLER)
-            .withUniform("ForwardDepth", UniformType.COMBINED_IMAGE_SAMPLER)
-            .withUniform("RayLighting", UniformType.COMBINED_IMAGE_SAMPLER)
-            .withUniform("RayNormalDepth", UniformType.COMBINED_IMAGE_SAMPLER)
-            .build();
-        var pipeline = RenderPipeline.builder().withLocation(fragment)
-            .withVertexShader(vertex).withFragmentShader(fragment)
-            .withBindGroupLayout(layout)
-            .withPrimitiveTopology(PrimitiveTopology.TRIANGLES).withCull(false)
-            .withColorTargetState(0, new ColorTargetState(Optional.empty(), format, ColorTargetState.WRITE_ALL))
-            .build();
-        String vsh = """
-            #version 450
-            layout(location=0) out vec2 uv;
-            void main() {
-                vec2 p = vec2((gl_VertexIndex << 1) & 2, gl_VertexIndex & 2);
-                uv = p;
-                gl_Position = vec4(p * 2.0 - 1.0, 0.0, 1.0);
-            }
-            """;
-        String fsh = """
-            #version 450
-            uniform sampler2D SceneColor;
-            uniform sampler2D ForwardDepth;
-            uniform sampler2D RayLighting;
-            uniform sampler2D RayNormalDepth;
-            layout(location=0) in vec2 uv;
-            layout(location=0) out vec4 fragColor;
-            void main() {
-                vec4 base = texture(SceneColor, uv);
-                float depth = texture(ForwardDepth, uv).r;
-                if (depth >= 0.9999) {
-                    fragColor = base;
-                    return;
-                }
-                vec4 rtLight = texture(RayLighting, uv);
-                vec4 rtNd = texture(RayNormalDepth, uv);
-                float rtDist = rtNd.w;
-                float fade = rtDist > 0.0 ? (1.0 - smoothstep(64.0, 128.0, rtDist)) : 0.0;
-                // Hardware RT sun visibility (rtLight.a) tightens overhang/cave shadows; rtLight.rgb adds subtle indirect bounce.
-                float sunVis = clamp(rtLight.a, 0.0, 1.0);
-                float shadowMod = mix(1.0, mix(0.62, 1.04, sunVis), fade * 0.85);
-                vec3 giBounce = max(rtLight.rgb, vec3(0.0)) * (0.08 * fade * (1.0 - 0.5 * sunVis));
-                vec3 outRgb = base.rgb * shadowMod + giBounce;
-                fragColor = vec4(outRgb, base.a);
-            }
-            """;
-        var program = new ShaderProgram(pipeline, Map.of(vertex, vsh, fragment, fsh), Map.of(), Map.of());
-        try (var sources = new ProgramSources(program, ComputeBackend.vulkan(RenderSystem.getDevice()) != null)) {
-            var compiled = RenderSystem.getDevice().compilePipeline(pipeline, sources, Runnable::run).join().finishCompile();
-            if (compiled == null) throw new IllegalStateException("Unable to compile Hardware RT present pipeline");
-            return compiled;
-        }
-    }
-
     @Override public void close() {
         images.values().forEach(Owned::close);
         images.clear();
         pass.close(); shadow = null;
-        rtPresentPipelines.values().forEach(CompiledRenderPipeline::close);
-        rtPresentPipelines.clear();
     }
 }

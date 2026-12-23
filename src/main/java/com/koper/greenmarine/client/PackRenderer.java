@@ -177,7 +177,7 @@ public final class PackRenderer {
             var lifetime=PHASES.begin(ShaderRuntime.active(),Minecraft.getInstance().level,main.width,main.height,++frameEpoch);
             boolean formatsChanged=sceneFormat!=main.getColorTexture().getFormat() || sceneDepthFormat!=main.getDepthTexture().getFormat();
             if(lifetime.reset() || formatsChanged) {
-                closeTargets();PackCompute.close();UNIFORMS.reset();schedule=null;
+                closeTargets();PackCompute.closeResources();UNIFORMS.reset();schedule=null;
                 sceneWidth=main.width;sceneHeight=main.height;sceneFormat=main.getColorTexture().getFormat();sceneDepthFormat=main.getDepthTexture().getFormat();
                 if(formatsChanged && !lifetime.reset()) {PHASES.reset();PHASES.begin(ShaderRuntime.active(),Minecraft.getInstance().level,main.width,main.height,frameEpoch);}
             }
@@ -185,7 +185,7 @@ public final class PackRenderer {
                 var nextSchedule=RenderSchedule.scene(ShaderRuntime.active().definition(),settings.quality(),caps,rays,main.width,main.height);
                 if(schedule!=null && !schedule.equals(nextSchedule)) {
                     // A newly selected setup pass or target must initialize alongside its new consumers.
-                    closeTargets();PackCompute.close();UNIFORMS.reset();PHASES.reset();
+                    closeTargets();PackCompute.closeResources();UNIFORMS.reset();PHASES.reset();
                     PHASES.begin(ShaderRuntime.active(),Minecraft.getInstance().level,main.width,main.height,frameEpoch);
                 } else closeHistories();
                 schedule=nextSchedule;
@@ -207,7 +207,7 @@ public final class PackRenderer {
             SHADOWS.prepare(needs.shadows,shadow,encoder);
             // Capture/upload once; every phase uses these exact values and immutable GPU slices.
             var inputConfig=ShaderRuntime.active().definition().uniformInputs();
-            var snapshot=needs.uniformSources.isEmpty() && shadow==null?null:HOST_INPUTS.capture(renderer,PROJECTION,ShaderRuntime.active(),System.nanoTime(),inputConfig.sunPathRotation(),inputConfig.halflives(),shadow);
+            var snapshot=needs.uniformSources.isEmpty() && shadow==null?null:HOST_INPUTS.capture(renderer,PROJECTION,ShaderRuntime.active(),net.minecraft.util.Util.getNanos(),inputConfig.sunPathRotation(),inputConfig.halflives(),shadow);
             var hostValues=snapshot==null?Map.<String,Object>of():CUSTOM_INPUTS.resolveShared(inputConfig,Minecraft.getInstance().level,ShaderRuntime.active(),snapshot,needs.uniformSources);
             UNIFORMS.prepare(ShaderRuntime.active().definition().resources(),needs.uniformResources,encoder,hostValues);
             var camera=renderer.gameRenderState().levelRenderState.cameraRenderState;
@@ -381,11 +381,7 @@ public final class PackRenderer {
             // Earlier phases may populate named targets, but only a post-world scene result is presented.
             if(last!=null) {
                 if(SceneTargets.integer(last.texture().getFormat()))throw new IllegalArgumentException("An unsigned final target needs an explicit floating-point presentation pass");
-                if(SHADOWS.active() && ShaderRuntime.rays().effective()==RayMode.HARDWARE && com.koper.greenmarine.client.rt.RayWorld.ready()) {
-                    SHADOWS.presentWithHardwareRt(encoder,main.getColorTextureView(),last,DEPTHS.read(PackDepthSource.WORLD),
-                        com.koper.greenmarine.client.rt.RayWorld.lighting(),com.koper.greenmarine.client.rt.RayWorld.normals());
-                    frame.pixels+=(long)main.width*main.height;
-                } else if(RenderSchedule.canCopy(last.getWidth(0),last.getHeight(0),last.texture().getFormat(),main.width,main.height,main.getColorTexture().getFormat()))
+                if(RenderSchedule.canCopy(last.getWidth(0),last.getHeight(0),last.texture().getFormat(),main.width,main.height,main.getColorTexture().getFormat()))
                     encoder.copyTextureToTexture(last.texture(),main.getColorTexture(),0,0,0,0,0,main.width,main.height);
                 else {
                     draw(encoder,"greenmarine:core/copy",main.getColorTextureView(),last,main.getDepthTextureView(),renderer.levelLightmap(),last,main.width,main.height,

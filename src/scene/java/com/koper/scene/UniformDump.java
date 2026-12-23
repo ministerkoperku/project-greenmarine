@@ -9,7 +9,11 @@ import static org.lwjgl.opengl.GL33C.*;
 final class UniformDump {
     static void write(Path file, boolean iris) throws Exception {
         var values = new TreeMap<String, Set<String>>();
-        if (iris) programs(values); else snapshot(values);
+        if (iris) {
+            // Iris on Vulkan keeps its uniforms in buffers that cannot be read back by name.
+            try { org.lwjgl.opengl.GL.getCapabilities(); } catch (IllegalStateException vulkan) { return; }
+            programs(values);
+        } else snapshot(values);
         Files.writeString(file, new GsonBuilder().setPrettyPrinting().create().toJson(values));
     }
     private static void programs(Map<String, Set<String>> values) {

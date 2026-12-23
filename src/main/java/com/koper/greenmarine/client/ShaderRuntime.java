@@ -92,18 +92,11 @@ public final class ShaderRuntime {
     public static void apply(ShaderSettings next) {
         try {
             next.save(settingsPath());
-            boolean samePackAndQuality=next.pack().equals(settings.pack()) && next.quality()==settings.quality();
             boolean rebuild=next.requiresRendererRebuild(settings);
             boolean parametersChanged=!next.parameters().equals(settings.parameters());
             settings = next;
-            if(rebuild) {
-                if(samePackAndQuality && active!=null && RenderPolicy.usesShadowTargets(active.definition())) {
-                    com.koper.greenmarine.client.rt.RayWorld.reset();
-                    VoxelWorld.reset();
-                    lastNotice=null;
-                    renderContract();
-                } else reset();
-            } else if(parametersChanged) updateOverrides();
+            if(rebuild) reset();
+            else if(parametersChanged) updateOverrides();
         }
         catch (java.io.IOException error) { GreenMarine.LOGGER.error("Unable to save shader settings", error); }
     }

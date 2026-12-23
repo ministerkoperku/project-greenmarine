@@ -247,7 +247,8 @@ public final class PackCompute {
     }
     public static long dispatches() { return dispatches; }
 
-    private static void closeResources() {
+    /** Compiled pipelines stay: they depend on the pack, not on the window size that makes its resources start over. */
+    static void closeResources() {
         IMAGES.values().forEach(image -> { image.view().close(); image.texture().close(); }); IMAGES.clear();
         TEXTURES.values().forEach(tex -> { tex.view().close(); tex.texture().close(); }); TEXTURES.clear();
         BUFFERS.values().forEach(GpuBuffer::close); BUFFERS.clear(); BUFFER_SLICES.clear();

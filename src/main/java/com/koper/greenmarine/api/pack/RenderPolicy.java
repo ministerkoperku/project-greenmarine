@@ -14,8 +14,7 @@ public final class RenderPolicy {
     }
     public static RaySelection rays(RayMode requested, Quality quality, RenderCapabilities caps, ShaderPack pack) {
         boolean usesHardware=pack!=null && (pack.passes().stream().anyMatch(pass->pass.requires()==PackPass.Requirement.HARDWARE_RT)
-            || pack.programs().stream().anyMatch(PackProgram::worldRays)
-            || usesShadowTargets(pack));
+            || pack.programs().stream().anyMatch(PackProgram::worldRays));
         if(usesHardware) {
             var selected=rays(requested,quality,caps);
             boolean worldOnly=!pack.programs().isEmpty() && pack.programs().stream().noneMatch(PackProgram::voxelShadows)
@@ -24,6 +23,8 @@ public final class RenderPolicy {
                 return new RaySelection(RayMode.OFF,"Hardware RT unavailable for this pack; world programs use raster lighting");
             return selected;
         }
+        // Packs lighting the world through their own shadow map keep that look; rays laid over the finished image contradict it.
+        if(usesShadowTargets(pack) && requested!=RayMode.OFF)return new RaySelection(RayMode.OFF,"This pack lights the world itself; ray lighting is not used");
         var selection=rays(requested,quality,new RenderCapabilities(caps.backend(),caps.nativeProcessing(),false,caps.voxelRayTracing(),caps.spirv(),caps.compute()));
         return requested==RayMode.HARDWARE && selection.effective()==RayMode.VOXEL
             ?new RaySelection(RayMode.VOXEL,"Selected pack uses portable voxel rays; no hardware ray passes declared"):selection;

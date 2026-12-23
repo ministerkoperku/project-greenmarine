@@ -24,7 +24,26 @@ public final class SceneRunner {
     private static final java.lang.management.ThreadMXBean CPU = java.lang.management.ManagementFactory.getThreadMXBean();
     private static long cpuLast, cpuTotal;
 
+    /** Fixed animation step while a scene settles, so both renderers reach the capture after the same frames, ticks and clock values. */
+    private static final long STEP = Long.getLong("scene.stepMillis", 10) * 1_000_000;
+    private static volatile boolean stepped;
+    private static volatile long virtual, offset;
+    private static net.minecraft.util.TimeSource.NanoTimeSource real;
+
+    private static void stepClock(boolean on) {
+        if (real == null) {
+            try { real = (net.minecraft.util.TimeSource.NanoTimeSource)field(net.minecraft.util.Util.class, "timeSource").get(null); }
+            catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
+            var source = real;
+            net.minecraft.util.Util.setTimeSource(() -> stepped ? virtual : source.getAsLong() + offset);
+        }
+        if (on == stepped) return;
+        if (on) virtual = real.getAsLong() + offset; else offset = virtual - real.getAsLong();
+        stepped = on;
+    }
+
     public static void frame() {
+        if (stepped) virtual += STEP;
         long now = System.nanoTime();
         if (measuring && last != 0 && count < TIMES.length) TIMES[count++] = now - last;
         long wall = last == 0 ? 0 : now - last;
@@ -93,6 +112,7 @@ public final class SceneRunner {
         if (ticks <= settle) return;
         if (!captured) { ticks = settle; return; }
         // The readback stall must not land in the measured window.
+        if (ticks == settle + 1) stepClock(false);
         if (ticks == settle + 10) { count = 0; last = 0; cpuLast = cpuTotal = 0; measuring = true; }
         if (ticks == settle + 10 + measure) {
             measuring = false;
@@ -109,6 +129,7 @@ public final class SceneRunner {
         var scene = scenes.get(next).getAsJsonObject();
         if (scene.has("packs")) scene.getAsJsonArray("packs").forEach(id -> select(id.getAsString()));
         if (scene.has("commands")) scene.getAsJsonArray("commands").forEach(c -> command(client, c.getAsString()));
+        if (scene.has("size")) client.getWindow().setWindowed(scene.getAsJsonArray("size").get(0).getAsInt(), scene.getAsJsonArray("size").get(1).getAsInt());
         var p = scene.getAsJsonArray("pos");
         command(client, "tp @a " + p.get(0) + " " + p.get(1) + " " + p.get(2) + " " + p.get(3) + " " + p.get(4));
         hud(client, !scene.has("gui") || !scene.get("gui").getAsBoolean());
@@ -158,20 +179,29 @@ public final class SceneRunner {
         } catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
     }
 
-    /** Animation time counts from the scene's start in both renderers, so waves and leaves are captured in the same phase. */
+    /** Animation time and the frame index count from the scene's start in both renderers, so waves, leaves and noise match. */
     private static void restartClock() {
+        stepClock(true);
         try {
+            var ticker = field(Minecraft.class, "deltaTracker").get(Minecraft.getInstance());
+            field(ticker.getClass(), "deltaTickResidual").setFloat(ticker, 0);
             if (net.fabricmc.loader.api.FabricLoader.getInstance().isModLoaded("iris")) {
-                var timer = Class.forName("net.irisshaders.iris.uniforms.SystemTimeUniforms").getField("TIMER").get(null);
-                timer.getClass().getMethod("reset").invoke(timer);
+                var time = Class.forName("net.irisshaders.iris.uniforms.SystemTimeUniforms");
+                var timer = time.getField("TIMER").get(null);
+                field(timer.getClass(), "frameTimeCounter").setFloat(timer, 0);
+                var counter = time.getField("COUNTER").get(null);
+                counter.getClass().getMethod("reset").invoke(counter);
             } else {
-                var inputs = Class.forName("com.koper.greenmarine.client.PackRenderer").getDeclaredField("HOST_INPUTS");
-                inputs.setAccessible(true);
-                var counter = inputs.getType().getDeclaredField("frameTimeCounter");
-                counter.setAccessible(true);
-                counter.setFloat(inputs.get(null), 0);
+                var inputs = field(Class.forName("com.koper.greenmarine.client.PackRenderer"), "HOST_INPUTS").get(null);
+                field(inputs.getClass(), "frameTimeCounter").setFloat(inputs, 0);
+                field(inputs.getClass(), "frameCounter").setInt(inputs, 0);
             }
         } catch (ReflectiveOperationException error) { throw new IllegalStateException(error); }
+    }
+    private static java.lang.reflect.Field field(Class<?> owner, String name) throws ReflectiveOperationException {
+        var field = owner.getDeclaredField(name);
+        field.setAccessible(true);
+        return field;
     }
 
     /** Pins the exact view so both renderers see the same camera even after interpolation. */
