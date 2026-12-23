@@ -61,7 +61,7 @@ class IrisPipelinePlanTest {
 
     // Catches default options being ignored by property conditionals or option-based program enable expressions.
     @Test void defaultOptionsSelectPropertiesAndDisabledProgramsRemainInventoried() throws Exception {
-        var plan = IrisPipelinePlan.parse(sources("lib/settings.glsl", "#define BLOOM\n//#define UPSCALE\n",
+        var plan = IrisPipelinePlan.parse(sources("lib/settings.glsl", "#define BLOOM\n//#define UPSCALE\n#ifdef BLOOM\n#endif\n#ifdef UPSCALE\n#endif\n",
             "shaders.properties", "#if BLOOM\nimage.bloom = bloomSampler RGBA RGBA16F HALF_FLOAT true true 0.5 0.5\n#endif\nprogram.composite.enabled = BLOOM && !UPSCALE\nprogram.composite1.enabled = UPSCALE\n",
             "composite.csh", COMPUTE, "composite1.csh", COMPUTE));
         assertTrue(plan.world("").programs().getFirst().enabled());

@@ -19,7 +19,7 @@ class IrisOptionsTest {
     private static Map<String, byte[]> files() {
         var files = new LinkedHashMap<String, byte[]>();
         files.put("shaders/lib/settings.glsl", SETTINGS.getBytes(StandardCharsets.UTF_8));
-        files.put("shaders/final.fsh", "#include \"/lib/settings.glsl\"\n#ifdef BLOOM\n#endif\n#if defined GRASS\n#endif\nvoid main(){}\n".getBytes(StandardCharsets.UTF_8));
+        files.put("shaders/final.fsh", "#include \"/lib/settings.glsl\"\n#ifdef BLOOM\n#endif\n#ifdef GRASS\n#endif\nvoid main(){}\n".getBytes(StandardCharsets.UTF_8));
         files.put("shaders/shaders.properties", """
             profile.LOW = !BLOOM STEPS:4 !program.composite3
             profile.HIGH = profile.LOW BLOOM GRASS STEPS=16 GONE:1
@@ -56,5 +56,13 @@ class IrisOptionsTest {
         var options = options(); assertEquals(SETTINGS, settings(options.apply(files(), options.choose(List.of("STEPS=8", "BLOOM=true")))));
         assertTrue(settings(options.apply(files(), options.choose(List.of("BLOOM=false")))).contains("//#define BLOOM // glow"));
         for (String wrong : List.of("NOPE=1", "BLOOM=2", "STEPS=8;x", "STEPS", "profile=NONE")) assertThrows(IllegalArgumentException.class, () -> options.choose(List.of(wrong)));
+    }
+    @Test void programConditionsSeeOptionsOfAnyFileAndTrustUnknownNames() throws IOException {
+        var options = IrisOptions.declared(IrisSources.of(Map.of("shaders/dimensions/pass.fsh", "#define REFLECT\n#ifdef REFLECT\n#endif\n// #define OFF\n#ifdef OFF\n#endif\n#define ONLY_DEFINED\n#if defined ONLY_DEFINED\n#endif\n".getBytes(StandardCharsets.UTF_8))));
+        assertTrue(IrisOptions.enabled("REFLECT && NOT_AN_OPTION", options));
+        assertFalse(IrisOptions.enabled("REFLECT && OFF", options));
+        assertTrue(IrisOptions.enabled("!OFF", options));
+        assertFalse(IrisOptions.enabled("false", options));
+        assertFalse(options.containsKey("ONLY_DEFINED"));
     }
 }

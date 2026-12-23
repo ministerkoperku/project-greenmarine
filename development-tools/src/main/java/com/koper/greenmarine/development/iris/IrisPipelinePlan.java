@@ -99,7 +99,6 @@ public record IrisPipelinePlan(List<World> worlds, Map<String, String> dimension
         IrisCoverage.propertyMacros(sources).forEach((key, value) -> macros.put(key, value.isBlank() ? "1" : value));
         macros.put("true", "1"); macros.put("false", "0");
         var diagnostics = new ArrayList<Diagnostic>();
-        diagnostics.add(new Diagnostic("OPTION_DISCOVERY_SCOPE", "", "Default option macros use the converter's settings-named GLSL scan; profile expansion and arbitrary-file option discovery are not implemented."));
         var entries = new ArrayList<Property>();
         String raw = sources.text("shaders.properties").orElse("");
         var effective = parseProperties(raw, macros, entries, diagnostics, "shaders.properties");
@@ -149,7 +148,8 @@ public record IrisPipelinePlan(List<World> worlds, Map<String, String> dimension
         sources.textPaths().stream().filter(path -> IrisStage.of(path) != null).toList().parallelStream().forEach(path -> {
             var own = new ArrayList<Diagnostic>(); parsed.put(path, new ParsedStage(stage(sources, path, own), own));
         });
-        for (String folder : folders) worlds.add(programSet(sources, folder, effective, macros, diagnostics, parsed));
+        var options = IrisOptions.declared(sources);
+        for (String folder : folders) worlds.add(programSet(sources, folder, effective, options, diagnostics, parsed));
         diagnostics.add(new Diagnostic("INVENTORY_ONLY", "", "Source inventory does not establish runtime support, resource transitions, GPU barriers, geometry draw ordering or host bindings."));
         for (var world : worlds) if (!world.folder().isEmpty() && world.programs().isEmpty())
             diagnostics.add(new Diagnostic("EMPTY_PROGRAM_SET", world.folder(), "No program sources; explicit dimensions mapped here use the wildcard/root fallback. Empty directories are not represented by IrisSources."));
@@ -157,7 +157,7 @@ public record IrisPipelinePlan(List<World> worlds, Map<String, String> dimension
     }
 
     private static World programSet(IrisSources sources, String folder, Map<String, String> properties,
-                                    Map<String, String> optionMacros, List<Diagnostic> diagnostics, Map<String, ParsedStage> parsed) {
+                                    Map<String, IrisOptions.Option> options, List<Diagnostic> diagnostics, Map<String, ParsedStage> parsed) {
         String prefix = folder.isEmpty() ? "" : folder + "/";
         var paths = new TreeMap<String, List<String>>();
         for (String path : sources.textPaths()) {
@@ -169,14 +169,11 @@ public record IrisPipelinePlan(List<World> worlds, Map<String, String> dimension
             if (file.endsWith(".csh") && name.matches(".+_[a-z]")) name = name.substring(0, name.length() - 2);
             paths.computeIfAbsent(name, k -> new ArrayList<>()).add(path);
         }
-        var evaluatorMacros = new LinkedHashMap<String, String>();
-        optionMacros.forEach((key, value) -> evaluatorMacros.put(key, value.isBlank() ? "1" : value));
-        var evaluator = new MiniPreprocessor(evaluatorMacros);
         var programs = new ArrayList<Program>();
         for (var entry : paths.entrySet()) {
             String name = entry.getKey();
             String expression = properties.getOrDefault("program." + prefix + name + ".enabled", "true");
-            boolean enabled = expression.equals("true") || !expression.equals("false") && evaluator.truthy(expression);
+            boolean enabled = IrisOptions.enabled(expression, options);
             Phase phase = phase(name);
             var stages = new EnumMap<IrisStage, Stage>(IrisStage.class); var computes = new ArrayList<Stage>();
             for (String path : entry.getValue()) {

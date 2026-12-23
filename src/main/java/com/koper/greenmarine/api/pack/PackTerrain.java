@@ -15,6 +15,10 @@ public final class PackTerrain {
             return properties.entrySet().stream().allMatch(e->e.getValue().equals(state.get(e.getKey())));
         }
     }
+    /** Vanilla elements a pack can replace with its own. */
+    public enum Element { VIGNETTE, UNDERWATER_OVERLAY, SUN, MOON, WEATHER }
+    private final Set<Element> hidden;
+    private final String clouds;
     private final boolean enabled,indirect;
     private final Map<String,Integer> entities,items;
     private final Map<String,Integer> blocks;
@@ -22,7 +26,11 @@ public final class PackTerrain {
     public PackTerrain(boolean enabled,Map<String,Integer> blocks) {this(enabled,false,blocks);}
     public PackTerrain(boolean enabled,boolean indirect,Map<String,Integer> blocks) {this(enabled,indirect,blocks,null,null);}
     /** Entity and item IDs are null for packs whose feature programs expect untagged host vertices. */
-    public PackTerrain(boolean enabled,boolean indirect,Map<String,Integer> blocks,Map<String,Integer> entities,Map<String,Integer> items) {
+    public PackTerrain(boolean enabled,boolean indirect,Map<String,Integer> blocks,Map<String,Integer> entities,Map<String,Integer> items) {this(enabled,indirect,blocks,entities,items,Set.of(),null);}
+    public PackTerrain(boolean enabled,boolean indirect,Map<String,Integer> blocks,Map<String,Integer> entities,Map<String,Integer> items,Set<Element> hidden,String clouds) {
+        this.hidden=Set.copyOf(hidden);
+        if(clouds!=null && !Set.of("off","fast","fancy").contains(clouds))throw invalid("Unknown clouds mode: "+clouds);
+        this.clouds=clouds;
         if((entities==null)!=(items==null) || !enabled && entities!=null)throw invalid("Entity and item IDs come together with a terrain profile");
         this.entities=entities==null?null:Map.copyOf(entities);this.items=items==null?null:Map.copyOf(items);
         if(blocks.size()>65536 || !enabled&&!blocks.isEmpty())throw invalid("Invalid terrain mapping count/profile");
@@ -36,6 +44,9 @@ public final class PackTerrain {
         byBlock=Map.copyOf(snapshot);
     }
     public boolean enabled(){return enabled;}
+    public boolean hides(Element element){return hidden.contains(element);}
+    /** "off", "fast" or "fancy"; null keeps the player's setting. */
+    public String clouds(){return clouds;}
     /** Feature programs decode entity, block-entity and item IDs from their vertices. */
     public boolean tagsFeatures(){return entities!=null;}
     public int entityId(String entity){return entities.getOrDefault(entity,-1);}
@@ -65,7 +76,7 @@ public final class PackTerrain {
     }
     public static PackTerrain parse(JsonObject object) {
         if(object==null)return NONE;
-        for(String key:object.keySet())if(!Set.of("profile","blocks","draws","entities","items").contains(key))throw invalid("Unknown terrain key: "+key);
+        for(String key:object.keySet())if(!Set.of("profile","blocks","draws","entities","items","hidden","clouds").contains(key))throw invalid("Unknown terrain key: "+key);
         var profile=object.get("profile");
         if(profile==null || !profile.isJsonPrimitive() || !profile.getAsJsonPrimitive().isString()
             || !profile.getAsString().equals("iris_separate_ao"))throw invalid("Unknown terrain profile");
@@ -73,7 +84,10 @@ public final class PackTerrain {
         var entities=object.has("entities")?ids(object,"entities"):null;var items=object.has("items")?ids(object,"items"):null;
         String draws=object.has("draws")?object.get("draws").getAsString():"separate";
         if(!draws.equals("separate") && !draws.equals("indirect"))throw invalid("Unknown draws mode: "+draws);
-        return new PackTerrain(true,draws.equals("indirect"),blocks,entities,items);
+        var hidden=EnumSet.noneOf(Element.class);
+        if(object.has("hidden"))for(var element:object.getAsJsonArray("hidden"))try {hidden.add(Element.valueOf(element.getAsString().toUpperCase(Locale.ROOT)));}
+            catch(IllegalArgumentException unknown) {throw invalid("Unknown vanilla element: "+element);}
+        return new PackTerrain(true,draws.equals("indirect"),blocks,entities,items,hidden,object.has("clouds")?object.get("clouds").getAsString():null);
     }
     private static Map<String,Integer> ids(JsonObject object,String key) {
         if(!object.get(key).isJsonObject())throw invalid(key+" must be an object");

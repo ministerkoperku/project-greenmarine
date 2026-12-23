@@ -165,4 +165,9 @@ public final class ShaderRuntime {
         GreenPostEffect.resetProfiling();
         VoxelWorld.reset();
     }
+    private static com.koper.greenmarine.api.pack.PackTerrain host() {
+        return GreenMarineClient.enabled() && active()!=null?active().definition().terrain():com.koper.greenmarine.api.pack.PackTerrain.NONE;
+    }
+    public static boolean hides(com.koper.greenmarine.api.pack.PackTerrain.Element element) {return host().hides(element);}
+    public static String clouds() {return host().clouds();}
 }

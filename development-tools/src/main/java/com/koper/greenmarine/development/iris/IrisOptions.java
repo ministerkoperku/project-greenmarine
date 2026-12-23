@@ -17,7 +17,7 @@ public final class IrisOptions {
     }
     private static final Pattern DEFINE = Pattern.compile("^(\\s*)((?://+\\s*)?)#define\\s+([A-Za-z_]\\w*)(?:[ \\t]+(?!//)(\\S+))?[ \\t]*(//.*)?$");
     private static final Pattern CONST = Pattern.compile("^(\\s*const\\s+(?:int|float|bool)\\s+)([A-Za-z_]\\w*)(\\s*=\\s*)([^;\\s]+)(\\s*;\\s*)(//.*)?$");
-    private static final Pattern REFERENCE = Pattern.compile("#\\s*(?:ifdef|ifndef)\\s+(\\w+)|defined\\s*\\(?\\s*(\\w+)");
+    private static final Pattern REFERENCE = Pattern.compile("(?m)^[ \\t]*#(?:ifdef|ifndef)[ \\t]+(\\w+)[ \\t]*\\r?$");
     private static final Pattern CHOICES = Pattern.compile("\\[([^\\]]*)\\]");
     /** Constants Iris lets a pack expose; any other const line is ordinary source. */
     private static final Pattern CONSTANT_NAME = Pattern.compile("shadow(MapResolution|Distance|DistanceRenderMul|IntervalSize|MapFov|HardwareFiltering[01]?"
@@ -39,11 +39,12 @@ public final class IrisOptions {
     /** The main page has an empty name. */
     public Map<String, Page> pages() { return pages; }
 
-    public static IrisOptions read(IrisSources sources) {
+    /** Every option of the pack with its current value. As in Iris, a toggle counts only when an #ifdef or #ifndef names it. */
+    static Map<String, Option> declared(IrisSources sources) {
         var referenced = new HashSet<String>(); var found = new TreeMap<String, Option>(); var conflicting = new HashSet<String>();
         for (String path : sources.textPaths()) if (glsl(path)) {
             var matcher = REFERENCE.matcher(sources.text(path).orElseThrow());
-            while (matcher.find()) referenced.add(matcher.group(1) != null ? matcher.group(1) : matcher.group(2));
+            while (matcher.find()) referenced.add(matcher.group(1));
         }
         for (String path : sources.textPaths()) if (glsl(path)) for (String line : sources.text(path).orElseThrow().split("\n")) {
             var option = declared(line, referenced);
@@ -53,7 +54,18 @@ public final class IrisOptions {
             if (known != null && (known.toggle() != option.toggle() || !known.initial().equals(option.initial()))) conflicting.add(option.name());
         }
         found.keySet().removeAll(conflicting);
-
+        return found;
+    }
+    /** Condition of a program: Iris takes names that are no toggle of the pack as true. */
+    static boolean enabled(String expression, Map<String, Option> options) {
+        var names = Pattern.compile("[A-Za-z_]\\w*").matcher(expression);
+        return new MiniPreprocessor(Map.of()).truthy(names.replaceAll(name -> {
+            var option = options.get(name.group());
+            return name.group().equals("false") || option != null && option.toggle() && option.initial().equals("false") ? "0" : "1";
+        }));
+    }
+    public static IrisOptions read(IrisSources sources) {
+        var found = declared(sources);
         var macros = new LinkedHashMap<String, String>();
         IrisCoverage.propertyMacros(sources).forEach((key, value) -> macros.put(key, value.isBlank() ? "1" : value));
         var properties = IrisPipelinePlan.parseProperties(sources.text("shaders.properties").orElse(""), macros, new ArrayList<>(), new ArrayList<>(), "shaders.properties");

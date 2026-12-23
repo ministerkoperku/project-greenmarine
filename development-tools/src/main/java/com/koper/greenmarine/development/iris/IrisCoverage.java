@@ -17,7 +17,7 @@ public final class IrisCoverage {
     public static Map<String, String> hostMacros() {
         var macros = new LinkedHashMap<String, String>();
         macros.put("MC_VERSION", "260300"); macros.put("MC_GL_VERSION", "460"); macros.put("MC_GLSL_VERSION", "460");
-        macros.put("IS_IRIS", ""); macros.put("IRIS_VERSION", "11107"); macros.put("MC_OS_LINUX", "");
+        macros.put("IS_IRIS", ""); macros.put("IRIS_VERSION", "11203"); macros.put("MC_OS_LINUX", "");
         macros.put("MC_MIPMAP_LEVEL", "4"); macros.put("MAX_COLOR_BUFFERS", "32"); macros.put("MC_GL_VENDOR_OTHER", ""); macros.put("MC_GL_RENDERER_OTHER", "");
         macros.put("MC_NORMAL_MAP", ""); macros.put("MC_SPECULAR_MAP", "");
         macros.put("IRIS_HAS_TRANSLUCENCY_SORTING", ""); macros.put("IRIS_TAG_SUPPORT", "2"); macros.put("IRIS_REQUIRES_SEPARATE_ENTITY_DRAWS", "");
@@ -58,10 +58,13 @@ public final class IrisCoverage {
 
     /** Option macros as shaders.properties sees them: the pack's settings files run through the same conditionals. */
     public static Map<String, String> propertyMacros(IrisSources sources) {
-        var pre = new MiniPreprocessor(hostMacros(sources));
-        for (String path : sources.textPaths())
-            if (path.toLowerCase(Locale.ROOT).contains("setting") && path.endsWith(".glsl")) pre.process(sources.text(path).orElse(""));
-        return pre.macros();
+        var macros = new LinkedHashMap<String, String>(hostMacros(sources));
+        IrisOptions.declared(sources).values().forEach(option -> {
+            if (!option.toggle()) macros.put(option.name(), option.initial());
+            else if (option.initial().equals("true")) macros.put(option.name(), "");
+            else macros.remove(option.name());
+        });
+        return macros;
     }
 
     public static Map<String, String> properties(IrisSources sources, Map<String, String> macros) {
@@ -77,7 +80,7 @@ public final class IrisCoverage {
     public static List<StageResult> run(IrisSources sources, Path dump) throws IOException {
         var macros = propertyMacros(sources);
         var properties = properties(sources, macros);
-        var evaluator = new MiniPreprocessor(macros);
+        var options = IrisOptions.declared(sources);
         record Task(String world, String program, String path) {}
         var tasks = new ArrayList<Task>();
         for (String world : WORLDS) {
@@ -89,7 +92,7 @@ public final class IrisCoverage {
             }
             for (var program : programs.entrySet()) {
                 String enabled = properties.get("program." + world + "/" + program.getKey() + ".enabled");
-                if (enabled != null && (enabled.equals("false") || (!enabled.equals("true") && !evaluator.truthy(enabled)))) continue;
+                if (enabled != null && !IrisOptions.enabled(enabled, options)) continue;
                 for (String path : program.getValue()) tasks.add(new Task(world, program.getKey(), path));
             }
         }

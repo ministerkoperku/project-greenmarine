@@ -72,6 +72,12 @@ public final class IrisNativeTerrain {
         }
         var result=new JsonObject();result.addProperty("profile","iris_separate_ao");result.addProperty("draws","indirect");result.add("blocks",mappings);
         result.add("entities",ids(directives(sources,plan,"entity.properties"),"entity."));result.add("items",ids(directives(sources,plan,"item.properties"),"item."));
+        var settings=plan.renderSettings();var hidden=new JsonArray();
+        // Iris hides the first two unless a pack asks for them, and the others only on request.
+        for(String element:List.of("vignette","underwaterOverlay"))if(!settings.getOrDefault(element,"false").equals("true"))hidden.add(element.equals("vignette")?"vignette":"underwater_overlay");
+        for(String element:List.of("sun","moon","weather"))if(settings.getOrDefault(element,"true").split("\\s+")[0].equals("false"))hidden.add(element);
+        result.add("hidden",hidden);
+        if(Set.of("off","fast","fancy").contains(settings.getOrDefault("clouds","")))result.addProperty("clouds",settings.get("clouds"));
         return result;
     }
     /** As in Iris, a later mapping of the same name replaces an earlier one; names it cannot match are dropped. */

@@ -25,7 +25,7 @@ class IrisNativeInputsTest {
             .filter(w->w.get("folder").getAsString().equals(folder)).findFirst().orElseThrow();
     }
     @Test void exportsNativeDeclarationsAndOnlyTheirRequiredOptionConstants() throws Exception {
-        var document=IrisNativeInputs.export(plan("#define GAIN 1.25\n#define UNUSED 99\n",
+        var document=IrisNativeInputs.export(plan("#define GAIN 1.25 // [1.0 1.25]\n#define UNUSED 99 // [1 99]\n",
             "variable.float.base=eyeAltitude * GAIN\nuniform.float.height=base + 2\n", "", "-35"));
         var entry=world(document,"");assertTrue(entry.get("configurationValid").getAsBoolean());
         var config=PackInputs.parse(entry.getAsJsonObject("uniformInputs"));
@@ -36,7 +36,7 @@ class IrisNativeInputsTest {
         assertFalse(document.get("runtimeReady").getAsBoolean());
     }
     @Test void unresolvedOptionIsExplicitRatherThanZeroOrFalse() throws Exception {
-        var document=IrisNativeInputs.export(plan("#define GAIN (1.0 + 2.0)\n",
+        var document=IrisNativeInputs.export(plan("#define GAIN HIGH // [LOW HIGH]\n",
             "uniform.float.gain=GAIN\n", "", "0"));
         var entry=world(document,"");
         assertTrue(entry.getAsJsonObject("unresolvedOptionMacros").has("GAIN"));
