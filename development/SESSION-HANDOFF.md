@@ -740,3 +740,12 @@ submodule pointer changes were made. Other sibling edits belong to the owner;
 the owner is working on KoperLib concurrently. Preserve `readme.txt` and source
 assets. Public documentation belongs in `docs/`; designs, plans and evidence
 belong in `development/`. New code, comments and documentation are English.
+
+## Reported in game, 2026-12-23 (not investigated yet)
+
+- **Light source darkens its surroundings.** At night a torch, or something else that gives light, darkens the surroundings and brightens only the area close to it. Seen with Eclipse, `ALTERNATE_HIGH` ("high alt style"). Cause unknown. Compare with Iris 1.12.3 on Vulkan at night, with a held and a placed torch and other emitters, before changing anything. The reporter expects more bugs of this kind.
+- **Shader grass seems to shrink and grow when walking forwards and backwards.** Cause unknown. The A/B scenes so far use a still camera, so they cannot show it; add a moving-camera scene and check whether Iris does the same.
+- Overall look was judged good; whether it matches Iris one to one is still open. Only the reporter's own option mix and `ULTRA` were compared, not `ALTERNATE_HIGH`.
+- Later idea: Solstice could become the better shader with more work.
+
+Comparison scripts, scenes and clean test worlds are kept in the ignored `run/ab-harness`; their paths still point to the old temporary folder.
