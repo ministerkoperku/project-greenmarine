@@ -30,7 +30,7 @@ public final class IrisExecutableExporter {
             "relativeEyePosition","textureFilteringMode","relativeVehiclePosition","playerLookVector","vehicleLookVector","isRiding","is_burning","is_hurt","is_invisible",
             "is_on_ground","is_sneaking","is_sprinting","temperature","biome","biome_category","biome_precipitation","screenBrightness","lightningBoltPosition",
             "currentPlayerHealth","maxPlayerHealth","currentPlayerAir","blindness","nightVision","darknessFactor","darknessLightFactor",
-            "heldItemId","heldItemId2","currentRenderedItemId","entityId","blockEntityId","vehicleId","entityColor",
+            "heldItemId","heldItemId2","heldBlockLightValue","heldBlockLightValue2","currentRenderedItemId","entityId","blockEntityId","vehicleId","entityColor",
             "PPT_NONE","PPT_RAIN","PPT_SNOW"));
         for(String b:("the_void plains sunflower_plains snowy_plains ice_spikes desert swamp mangrove_swamp forest flower_forest birch_forest dappled_forest dark_forest pale_garden old_growth_birch_forest old_growth_pine_taiga old_growth_spruce_taiga taiga snowy_taiga savanna savanna_plateau windswept_hills windswept_gravelly_hills windswept_forest windswept_savanna jungle sparse_jungle bamboo_jungle badlands eroded_badlands wooded_badlands meadow cherry_grove grove snowy_slopes frozen_peaks jagged_peaks stony_peaks river frozen_river beach snowy_beach stony_shore warm_ocean lukewarm_ocean deep_lukewarm_ocean ocean deep_ocean cold_ocean deep_cold_ocean frozen_ocean deep_frozen_ocean mushroom_fields dripstone_caves lush_caves deep_dark sulfur_caves nether_wastes warped_forest crimson_forest soul_sand_valley basalt_deltas the_end end_highlands end_midlands small_end_islands end_barrens").split(" "))
             hosts.add("BIOME_"+b.toUpperCase(Locale.ROOT));
@@ -39,12 +39,13 @@ public final class IrisExecutableExporter {
         HOSTS=Collections.unmodifiableSet(hosts);
     }
     /** MC_RENDER_STAGE_* of families that Iris always draws in one phase. */
-    private static final Map<String,String> FAMILY_STAGES=Map.of("entity","11","hand","16","particles","19","clouds","20","weather","21","hand_water","23");
+    private static final Map<String,String> FAMILY_STAGES=Map.of("entity","11","block_entity","12","hand","16","particles","19","clouds","20","weather","21","hand_water","23");
     /** One world shader family: the program Iris asks for, the host draws it covers and Iris's default alpha test. */
+    private static final String SHADOW_FEATURE_STAGE="11";
     private record Family(String request,String target,List<String> pipelines,Float alpha) {}
     private static final List<String> TRANSLUCENT_ENTITIES=List.of("minecraft:pipeline/entity_translucent","minecraft:pipeline/entity_translucent_cull","minecraft:pipeline/entity_shadow",
         "minecraft:pipeline/item_translucent","minecraft:pipeline/item_translucent_glint","minecraft:pipeline/breeze_wind","minecraft:pipeline/banner_pattern");
-    private static final List<Family> FAMILIES=List.of(new Family("gbuffers_block","block",List.of(),.1f),
+    private static final List<Family> FAMILIES=List.of(new Family("gbuffers_block","block",List.of(),.1f),new Family("gbuffers_block_translucent","block_entity",TRANSLUCENT_ENTITIES,.1f),new Family("gbuffers_block","block_entity",List.of(),.1f),
         new Family("gbuffers_entities_translucent","entity",TRANSLUCENT_ENTITIES,.1f),new Family("gbuffers_spidereyes","entity",List.of("minecraft:pipeline/eyes"),1e-4f),
         new Family("gbuffers_entities","entity",List.of(),.1f),new Family("gbuffers_hand","hand",List.of(),.1f),new Family("gbuffers_hand_water","hand_water",List.of(),.1f),
         new Family("gbuffers_skybasic","sky",List.of(),null),new Family("gbuffers_clouds","clouds",List.of(),.1f),new Family("gbuffers_weather","weather",List.of(),.1f),
@@ -118,6 +119,12 @@ public final class IrisExecutableExporter {
             boolean shadows=!terrainRoutes.isEmpty() && !plan.renderSettings().getOrDefault("shadow.enabled","true").equals("false");
             var shadowRoutes=new LinkedHashMap<String,List<String>>();var shadowPrograms=new JsonArray();
             if(shadows)IrisNativeTerrain.SHADOW_REQUESTS.forEach((pipeline,requested)->world.resolve(requested).ifPresent(p->shadowRoutes.computeIfAbsent(p.name(),key->new ArrayList<>()).add(pipeline)));
+            var shadowFeatures=new LinkedHashMap<String,List<String>>();
+            if(shadows) {
+                // Iris draws entities, block entities and items with the entity program here, block-format models with the cutout one.
+                world.resolve("shadow_entities").ifPresent(p->shadowFeatures.computeIfAbsent(p.name(),key->new ArrayList<>()).add("entity"));
+                world.resolve("shadow_cutout").ifPresent(p->shadowFeatures.computeIfAbsent(p.name(),key->new ArrayList<>()).add("block"));
+            }
             boolean seeded=false;int sequence=0;var firstWrites=new HashSet<String>();
             var writtenByPhase=new EnumMap<IrisPipelinePlan.Phase,Set<String>>(IrisPipelinePlan.Phase.class);
             for(var program:world.programs()) {
@@ -125,7 +132,7 @@ public final class IrisExecutableExporter {
                 // Optional third-party mod integrations (DH, Colorwheel, VoxelMap) do not block base pack execution.
                 if(program.optionalIntegration())continue;
                 if(program.phase()==IrisPipelinePlan.Phase.SHADOW) {
-                    if(!shadowRoutes.containsKey(program.name()))continue;
+                    if(!shadowRoutes.containsKey(program.name()) && !shadowFeatures.containsKey(program.name()))continue;
                     try {
                         if(!program.computes().isEmpty())throw new IllegalArgumentException("Shadow compute siblings require host dispatch");
                         var stageSources=new EnumMap<IrisStage,String>(IrisStage.class);
@@ -137,7 +144,15 @@ public final class IrisExecutableExporter {
                         var original=IrisProgramLinker.link(stageSources);
                         var execution=lowered.passes().stream().filter(p->p.program().equals(program.name())&&p.kind().equals("SHADOW")).findFirst().orElseThrow(()->new IllegalArgumentException("Missing native shadow mapping"));
                         var profile=plan.renderSettings().getOrDefault("separateAo","false").equals("true")?IrisTerrainAdapter.ColorProfile.IRIS_SEPARATE_AO:IrisTerrainAdapter.ColorProfile.IRIS_MULTIPLIED_AO;
-                        for(String pipeline:shadowRoutes.get(program.name())) {
+                        for(String feature:shadowFeatures.getOrDefault(program.name(),List.of())) {
+                            Float alpha=IrisNativeTerrain.alphaTest(plan.renderSettings().get("alphaTest."+program.name()),.1f);
+                            var linked=IrisTerrainAdapter.adaptNonTerrain(original,feature,profile,IrisTerrainAdapter.ClipDepth.ZERO_TO_ONE,
+                                Map.of("renderStage",SHADOW_FEATURE_STAGE,"alphaTestRef",Float.toString(alpha==null?0f:alpha)),alpha).program();
+                            var emitted=pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,resources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics);
+                            for(String key:List.of("name","phase","stage","vertices"))emitted.remove(key);
+                            emitted.addProperty("target","shadow_"+feature);shadowPrograms.add(emitted);
+                        }
+                        for(String pipeline:shadowRoutes.getOrDefault(program.name(),List.of())) {
                             // The shadow map keeps OpenGL's forward depth, which is what pack shaders compare against.
                             var linked=IrisTerrainAdapter.adapt(original,profile,IrisTerrainAdapter.ClipDepth.ZERO_TO_ONE,IrisNativeTerrain.draw(plan,program.name(),pipeline,true)).program();
                             var emitted=pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,resources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics);
@@ -173,7 +188,7 @@ public final class IrisExecutableExporter {
                                 var constants=new LinkedHashMap<String,String>();
                                 if(FAMILY_STAGES.containsKey(family.target()))constants.put("renderStage",FAMILY_STAGES.get(family.target()));
                                 constants.put("alphaTestRef",Float.toString(alpha==null?0f:alpha));
-                                var linked=IrisTerrainAdapter.adaptNonTerrain(original,family.target().startsWith("hand")?"entity":family.target(),profile,IrisTerrainAdapter.ClipDepth.ZERO_TO_ONE_REVERSED,constants,alpha).program();
+                                var linked=IrisTerrainAdapter.adaptNonTerrain(original,family.target().startsWith("hand") || family.target().equals("block_entity")?"entity":family.target(),profile,IrisTerrainAdapter.ClipDepth.ZERO_TO_ONE_REVERSED,constants,alpha).program();
                                 var emitted=pass(plan,world.folder(),output,tag,sequence++,program.name(),program.phase(),linked,execution,configuration,resources,lowered,writtenByPhase.computeIfAbsent(program.phase(),k->new HashSet<>()),diagnostics);
                                 for(String key:List.of("name","phase","stage","vertices"))emitted.remove(key);
                                 emitted.addProperty("target",family.target());

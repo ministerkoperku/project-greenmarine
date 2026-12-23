@@ -3,6 +3,7 @@ package com.koper.greenmarine.development.iris;
 import com.google.gson.*;
 import com.koper.greenmarine.api.pack.PackTerrain;
 import java.util.*;
+import java.util.regex.Pattern;
 
 /** Generic host terrain routing and option-selected material rules. No pack-name special cases. */
 public final class IrisNativeTerrain {
@@ -39,34 +40,7 @@ public final class IrisNativeTerrain {
         if(sources.text("block.properties").isEmpty() && plan.worlds().stream().flatMap(w->w.programs().stream()).filter(IrisPipelinePlan.Program::enabled)
             .flatMap(p->p.stages().values().stream()).anyMatch(s->s.kind()==IrisStage.VERTEX && java.util.regex.Pattern.compile("\\bmc_Entity\\b").matcher(s.preprocessedText()).find()))
             diagnostics.add("LEGACY_MATERIAL_DEFAULTS: missing block.properties requires the legacy Iris material map; an intentionally empty file is distinct");
-        var selected=new LinkedHashMap<String,String>();
-        var logicalLines=new ArrayList<String>();
-        var current=new StringBuilder();
-        boolean continuing=false;
-        for(String raw:new MiniPreprocessor(plan.optionMacros()).processExpanded(sources.text("block.properties").orElse(""))) {
-            String stripped=raw.strip();
-            if(!continuing && (stripped.isEmpty() || stripped.startsWith("#") || stripped.startsWith("!")))continue;
-            if(stripped.endsWith("\\")) {
-                current.append(' ').append(stripped,0,stripped.length()-1);
-                continuing=true;
-            } else {
-                current.append(' ').append(stripped);
-                logicalLines.add(current.toString().strip());
-                current.setLength(0);
-                continuing=false;
-            }
-        }
-        if(current.length()>0)logicalLines.add(current.toString().strip());
-        for(String text:logicalLines) {
-            if(text.isEmpty() || text.startsWith("#") || text.startsWith("!"))continue;
-            int eq=text.indexOf('=');
-            if(eq<0)continue;
-            String key=text.substring(0,eq).strip();
-            String val=text.substring(eq+1);
-            int hash=val.indexOf('#');
-            if(hash>=0)val=val.substring(0,hash);
-            selected.merge(key,val.strip(),(a,b)->a+" "+b);
-        }
+        var selected=directives(sources,plan,"block.properties");
         var mappings=new JsonObject();
         for(var entry:selected.entrySet()) {
             if(entry.getKey().startsWith("layer."))continue;
@@ -96,6 +70,52 @@ public final class IrisNativeTerrain {
                 }catch(IllegalArgumentException invalid){diagnostics.add("BLOCK_MAPPING: "+invalid.getMessage());}
             }
         }
-        var result=new JsonObject();result.addProperty("profile","iris_separate_ao");result.addProperty("draws","indirect");result.add("blocks",mappings);return result;
+        var result=new JsonObject();result.addProperty("profile","iris_separate_ao");result.addProperty("draws","indirect");result.add("blocks",mappings);
+        result.add("entities",ids(directives(sources,plan,"entity.properties"),"entity."));result.add("items",ids(directives(sources,plan,"item.properties"),"item."));
+        return result;
+    }
+    /** As in Iris, a later mapping of the same name replaces an earlier one; names it cannot match are dropped. */
+    private static JsonObject ids(Map<String,String> directives,String prefix) {
+        var ids=new LinkedHashMap<String,Integer>();
+        directives.forEach((key,value)->{
+            if(!key.matches(Pattern.quote(prefix)+"[0-9]{1,9}"))return;
+            for(String name:value.split("\\s+")) {
+                if(name.isEmpty() || name.contains("="))continue;
+                if(name.indexOf(':')<0)name="minecraft:"+name;
+                if(name.matches("[a-z0-9_.-]+:[a-z0-9_./-]+"))ids.put(name,Integer.parseInt(key.substring(prefix.length())));
+            }
+        });
+        var result=new JsonObject();ids.forEach(result::addProperty);return result;
+    }
+    private static Map<String,String> directives(IrisSources sources,IrisPipelinePlan plan,String file) {
+        var selected=new LinkedHashMap<String,String>();
+        var logicalLines=new ArrayList<String>();
+        var current=new StringBuilder();
+        boolean continuing=false;
+        for(String raw:new MiniPreprocessor(plan.optionMacros()).processExpanded(sources.text(file).orElse(""))) {
+            String stripped=raw.strip();
+            if(!continuing && (stripped.isEmpty() || stripped.startsWith("#") || stripped.startsWith("!")))continue;
+            if(stripped.endsWith("\\")) {
+                current.append(' ').append(stripped,0,stripped.length()-1);
+                continuing=true;
+            } else {
+                current.append(' ').append(stripped);
+                logicalLines.add(current.toString().strip());
+                current.setLength(0);
+                continuing=false;
+            }
+        }
+        if(current.length()>0)logicalLines.add(current.toString().strip());
+        for(String text:logicalLines) {
+            if(text.isEmpty() || text.startsWith("#") || text.startsWith("!"))continue;
+            int eq=text.indexOf('=');
+            if(eq<0)continue;
+            String key=text.substring(0,eq).strip();
+            String val=text.substring(eq+1);
+            int hash=val.indexOf('#');
+            if(hash>=0)val=val.substring(0,hash);
+            selected.merge(key,val.strip(),(a,b)->a+" "+b);
+        }
+        return selected;
     }
 }

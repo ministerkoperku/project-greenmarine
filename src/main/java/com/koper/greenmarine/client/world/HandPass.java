@@ -76,6 +76,7 @@ public final class HandPass {
         active=true;translucent=translucentItems;
         try {
             RenderSystem.setProjectionMatrix(projections.getBuffer(projection),ProjectionType.PERSPECTIVE);
+            FeatureIds.worldPass(true);
             host.greenmarine$hands().submitHandsWithItems(camera.cameraEntityPartialTicks,new PoseStack(),SUBMITS,player,hands);
             var main=renderer.mainRenderTarget();
             try(var frame=dispatcher.prepareFrame(SUBMITS);
@@ -85,7 +86,7 @@ public final class HandPass {
                 FeatureRenderDispatcher.renderAllFeatures(pass,frame);
             }
         } finally {
-            active=false;view.popMatrix();RenderSystem.restoreProjectionMatrix();
+            FeatureIds.worldPass(false);active=false;view.popMatrix();RenderSystem.restoreProjectionMatrix();
         }
     }
     public static void close() {

@@ -106,12 +106,17 @@ public final class IrisTerrainAdapter {
         add(added, occupied, "uniform", "DynamicTransforms", "mat4 gm_ModelViewMat; mat4 gm_TextureMat; vec4 gm_ColorModulator; vec3 gm_ModelOffset;");
         add(added, occupied, "uniform", "Projection", "mat4 gm_TerrainProjection;");
         blocks.addAll(added.values());
-        var uniforms = linked.uniforms().stream().filter(u -> !HOST_MATRICES.contains(u.name()) && !constants.containsKey(u.name())).toList();
+        boolean tagged = target.equals("entity") && linked.stages().keySet().stream().allMatch(stage -> stage == IrisStage.VERTEX || stage == IrisStage.FRAGMENT)
+            && linked.uniforms().stream().anyMatch(u -> FEATURE_INPUTS.containsKey(u.name()));
+        if (tagged) for (var stage : linked.stages().values()) if (FEATURE_VARYING.matcher(stage.text()).find()) throw invalid("feature varying locations are already used");
+        int overlay = 1; while (occupied.contains(overlay)) overlay++;
+        var uniforms = linked.uniforms().stream().filter(u -> !HOST_MATRICES.contains(u.name()) && !constants.containsKey(u.name()) && !(tagged && FEATURE_INPUTS.containsKey(u.name()))).toList();
         String uniformBlock = uniformBlock(uniforms);
         var stages = new EnumMap<IrisStage, IrisTranslator.Translation>(IrisStage.class);
         for (var entry : linked.stages().entrySet()) {
             var original = entry.getValue(); String source = original.text();
-            if (entry.getKey() == IrisStage.VERTEX) source = nonTerrainVertex(source, target, rasterOutput == IrisStage.VERTEX ? depth : ClipDepth.OPENGL);
+            if (tagged) for (var input : FEATURE_INPUTS.entrySet()) source = source.replaceAll("(?<!\\.)\\b" + input.getKey() + "\\b(?!\\s*;)", input.getValue());
+            if (entry.getKey() == IrisStage.VERTEX) source = nonTerrainVertex(source, target, rasterOutput == IrisStage.VERTEX ? depth : ClipDepth.OPENGL, tagged);
             else if (entry.getKey() == rasterOutput && rasterOutput == IrisStage.TESS_EVALUATION) source = finalMain(source, depth);
             else if (entry.getKey() == IrisStage.GEOMETRY) source = geometry(source, depth);
             if (entry.getKey() == IrisStage.FRAGMENT && depth == ClipDepth.ZERO_TO_ONE_REVERSED) source = IrisFragmentDepth.adapt(source);
@@ -126,6 +131,9 @@ public final class IrisTerrainAdapter {
             var header = new StringBuilder();
             for (var block : added.values()) header.append(block.declaration()).append('\n');
             header.append(projection(depth));
+            // The host reuses its texture matrix for the glint layer, which the pack never sees.
+            header.append("mat4 gm_FeatureTextureMat() {\n#ifdef MARINE_GLINT\n    return mat4(1.0);\n#else\n    return gm_TextureMat;\n#endif\n}\n");
+            if (tagged) header.append(featureInputs(entry.getKey() == IrisStage.VERTEX, overlay));
             source = insertHeader(source, header.toString());
             var notes = new ArrayList<>(original.notes());
             notes.add("Native non-terrain world ABI (" + target + "): DynamicTransforms and Projection host UBOs");
@@ -143,7 +151,33 @@ public final class IrisTerrainAdapter {
         return source;
     }
 
-    private static String nonTerrainVertex(String source, String target, ClipDepth depth) {
+    /** Per-draw Iris uniforms that batched feature vertices carry instead. */
+    private static final Map<String,String> FEATURE_INPUTS = Map.of("entityId", "gm_FeatureIds.x", "blockEntityId", "gm_FeatureIds.y",
+        "currentRenderedItemId", "gm_FeatureIds.z", "entityColor", "gm_FeatureColor");
+    private static final Pattern FEATURE_VARYING = Pattern.compile("location\\s*=\\s*(29|30)\\b");
+    /** Client counterpart: FeatureIds packs the IDs into the bits that overlay and light coordinates leave unused. */
+    private static String featureInputs(boolean vertex, int overlayBinding) {
+        String direction = vertex ? "out" : "in";
+        String varyings = "layout(location = 29) flat " + direction + " ivec3 gm_FeatureIds;\nlayout(location = 30) flat " + direction + " vec4 gm_FeatureColor;\n";
+        return !vertex ? varyings : varyings + """
+            #ifdef MARINE_OVERLAY
+            layout(binding = %d) uniform sampler2D Sampler1;
+            #endif
+            void gm_Feature(ivec2 overlay, ivec2 light) {
+                overlay &= 0xFFFF; light &= 0xFFFF;
+                int subject = overlay.x >> 4 | (light.x >> 8 & 15) << 12, mode = light.x >> 12 & 3;
+                gm_FeatureIds = ivec3(mode == 2 ? 0 : subject, mode == 2 ? subject : mode, overlay.y >> 4 | (light.y >> 8 & 15) << 12);
+            #ifdef MARINE_OVERLAY
+                vec4 color = texelFetch(Sampler1, overlay & 15, 0);
+                gm_FeatureColor = vec4(color.rgb * float(color.a != 1.0), 1.0 - color.a);
+            #else
+                gm_FeatureColor = vec4(0.0);
+            #endif
+            }
+            """.formatted(overlayBinding);
+    }
+
+    private static String nonTerrainVertex(String source, String target, ClipDepth depth, boolean tagged) {
         var attributes = IrisProgramLinker.vertexAttributes(source); var body = new StringBuilder(source);
         var assignments = new StringBuilder();
         for (var attribute : attributes) assignments.append("    ").append(attribute.name()).append(" = ").append(nonTerrainValue(attribute, target)).append(";\n");
@@ -178,7 +212,7 @@ public final class IrisTerrainAdapter {
                 layout(location = 3) in ivec2 UV2;
                 """;
         };
-        return insertHeader(renamed, inputs) + "\nvoid main() {\n" + assignments + "    gm_TerrainOriginalMain();\n" + clipOutput(depth) + "}\n";
+        return insertHeader(renamed, inputs) + "\nvoid main() {\n" + (tagged ? "    gm_Feature(UV1, UV2);\n" : "") + assignments + "    gm_TerrainOriginalMain();\n" + clipOutput(depth) + "}\n";
     }
 
     private static String nonTerrainValue(IrisProgramLinker.VertexAttribute a, String target) {
@@ -194,12 +228,13 @@ public final class IrisTerrainAdapter {
             case "iris_Position", "vaPosition" -> typed(a, "vec3", !hasPos ? "vec3(0.0)" : target.equals("sky") ? "Position" : "Position + gm_ModelOffset");
             case "iris_Color", "vaColor" -> typed(a, "vec4", hasColor ? "Color * gm_ColorModulator" : "gm_ColorModulator");
             case "iris_UV0", "vaUV0" -> typed(a, "vec2", hasUv0 ? "UV0" : "vec2(0.0)");
-            case "iris_UV1" -> typed(a, "vec2", hasUv1 ? "vec2(UV1)" : "vec2(0.0)");
-            case "vaUV1" -> typed(a, "ivec2", hasUv1 ? "UV1" : "ivec2(0)");
-            case "iris_UV2" -> typed(a, "vec2", hasUv2 ? "vec2(UV2)" : "vec2(240.0)");
-            case "vaUV2" -> typed(a, "ivec2", hasUv2 ? "UV2" : "ivec2(240)");
+            case "iris_UV1" -> typed(a, "vec2", hasUv1 ? "vec2(UV1 & 15)" : "vec2(0.0)");
+            case "vaUV1" -> typed(a, "ivec2", hasUv1 ? "(UV1 & 15)" : "ivec2(0)");
+            case "iris_UV2" -> typed(a, "vec2", hasUv2 ? hasUv1 ? "vec2(UV2 & 255)" : "vec2(UV2)" : "vec2(240.0)");
+            case "vaUV2" -> typed(a, "ivec2", hasUv2 ? hasUv1 ? "(UV2 & 255)" : "UV2" : "ivec2(240)");
             case "iris_Normal", "vaNormal" -> typed(a, "vec3", hasNormal ? "Normal" : "vec3(0.0, 1.0, 0.0)");
-            case "at_tangent" -> typed(a, "vec4", "vec4(1.0, 0.0, 0.0, 1.0)");
+            // The host sends no tangent. The texture's direction on an upright box face keeps the pack's normal basis invertible for every normal.
+            case "at_tangent" -> typed(a, "vec4", hasNormal ? "vec4(abs(Normal.y) > 0.999 ? vec3(1.0, 0.0, 0.0) : normalize(cross(vec3(0.0, 1.0, 0.0), Normal)), -1.0)" : "vec4(1.0, 0.0, 0.0, 1.0)");
             case "mc_midTexCoord" -> type.equals("vec2") ? "vec2(0.0)" : typed(a, "vec4", "vec4(0.0, 0.0, 0.0, 1.0)");
             case "at_midBlock" -> type.equals("vec3") ? "vec3(0.0)" : typed(a, "vec4", "vec4(0.0)");
             case "mc_Entity" -> {
@@ -224,7 +259,7 @@ public final class IrisTerrainAdapter {
             case "iris_NormalMat" -> "transpose(inverse(mat3(gm_ModelViewMat)))";
             case "iris_ProjMat" -> "gm_IrisProjection()";
             case "iris_ProjMatInverse" -> "inverse(gm_IrisProjection())";
-            case "iris_TextureMat" -> "gm_TextureMat";
+            case "iris_TextureMat" -> "gm_FeatureTextureMat()";
             default -> throw new AssertionError(name);
         };
     }

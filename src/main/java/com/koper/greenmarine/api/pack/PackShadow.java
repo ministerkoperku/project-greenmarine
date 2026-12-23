@@ -25,14 +25,22 @@ public record PackShadow(int resolution,float distance,float near,float far,floa
         if(programs.isEmpty())throw invalid("at least one program is required");
         var selected=new HashSet<String>();
         for(var program:programs) {
-            if(program.target()!=PackProgram.Target.SHADOW || program.vertex()==null || !program.stages().isEmpty() || program.pipelines().isEmpty()
-                || !PackTerrain.INDIRECT_PIPELINES.containsAll(program.pipelines()))throw invalid("programs need vertex and fragment stages and multidraw terrain selectors");
+            boolean terrainCaster=program.target()==PackProgram.Target.SHADOW;
+            if(program.vertex()==null || !program.stages().isEmpty())throw invalid("programs need exactly vertex and fragment stages");
+            if(terrainCaster && (program.pipelines().isEmpty() || !PackTerrain.INDIRECT_PIPELINES.containsAll(program.pipelines())))throw invalid("terrain programs need multidraw terrain selectors");
+            if(!terrainCaster && (program.target()!=PackProgram.Target.SHADOW_ENTITY && program.target()!=PackProgram.Target.SHADOW_BLOCK || !program.pipelines().isEmpty() || !selected.add(program.target().name())))
+                throw invalid("feature programs need one unselective SHADOW_ENTITY or SHADOW_BLOCK target");
             for(String pipeline:program.pipelines())if(!selected.add(pipeline))throw invalid("overlapping selector "+pipeline);
             for(String output:program.outputs().values())if(!colors.containsKey(output))throw invalid("undeclared colour "+output);
         }
     }
     public PackProgram program(String pipeline) {
         for(var program:programs)if(program.pipelines().contains(pipeline))return program;
+        return null;
+    }
+    /** Entity-format or block-format features, or null when the pack leaves them out of its shadow map. */
+    public PackProgram feature(PackProgram.Target target) {
+        for(var program:programs)if(program.target()==target)return program;
         return null;
     }
     static PackShadow parse(JsonObject json,List<PackProgram> programs) {

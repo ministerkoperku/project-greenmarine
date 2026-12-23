@@ -165,7 +165,23 @@ public final class WorldPrograms {
         catch(RuntimeException|LinkageError failure) {fail(failure);throw failure;}
     }
     /** Remember dynamic host definitions too, so ordinary draws receive disabled extra attachment writes. */
-    public static void observe(RenderPipeline pipeline) {if(!(pipeline instanceof WorldPipeline))HOST.put(pipeline.getLocation().toString(),pipeline);}
+    public static void observe(RenderPipeline pipeline) {
+        if(pipeline instanceof WorldPipeline)return;
+        var uniforms=new ArrayList<BindGroupLayout.UniformDescription>();pipeline.getBindGroupLayouts().forEach(layout->uniforms.addAll(layout.uniforms()));
+        HOST.put(identity(pipeline.getLocation().toString(),uniforms,pipeline.getVertexFormatBindings()),pipeline);
+    }
+    private static final Map<CompiledRenderPipeline,String> IDENTITIES=new IdentityHashMap<>();
+    /** The host reuses one location for several pipelines (plain, glint and special-glint items), so the location alone names none of them. */
+    private static String identity(String location,List<BindGroupLayout.UniformDescription> uniforms,List<com.mojang.renderpearl.api.vertex.VertexFormat> formats) {
+        var names=new TreeSet<String>();uniforms.forEach(uniform->names.add(uniform.name()));
+        return location+"|"+Integer.toHexString(Objects.hash(names,formats));
+    }
+    /** The definition a compiled host pipeline came from, or null for one the host never announced. */
+    static RenderPipeline host(FrontendRenderPipeline front) {
+        if(HOST.isEmpty()) {RenderPipelines.requiredPipelines().forEach(WorldPrograms::observe);RenderPipelines.optionalPipelines().forEach(WorldPrograms::observe);}
+        return HOST.get(identity(front));
+    }
+    static String identity(FrontendRenderPipeline front) {return IDENTITIES.computeIfAbsent(front,key->identity(front.name(),front.uniforms(),front.vertexFormats()));}
     /** Column heights for sun shadows beyond the traced scene; only while a Solstice terrain program is active. */
     public static void tickHeightField(net.minecraft.client.Minecraft client) {
         // Not enabled(): that also requires a frame in preparation, which is never true during a client tick.
@@ -173,11 +189,11 @@ public final class WorldPrograms {
             && DistantTerrain.shades(ShaderRuntime.active()))HEIGHTS.tick(client);
     }
     public static CompiledRenderPipeline select(CompiledRenderPipeline original) {
+        if(ShadowCasters.drawing())return ShadowCasters.select(original);
         if(!enabled() || !(original instanceof FrontendRenderPipeline front) || OWNED.contains(original))return original;
-        var variants=captureMode?CAPTURE_VARIANTS:VARIANTS;var variantKey=front.name()+HandPass.variant()+(MRT.pass() && !captureMode?"|mrt:"+MRT.signature():"");var cached=variants.get(variantKey);if(cached!=null)return cached;
-        if(HOST.isEmpty()) {for(var pipeline:RenderPipelines.requiredPipelines())HOST.put(pipeline.getLocation().toString(),pipeline);for(var pipeline:RenderPipelines.optionalPipelines())HOST.put(pipeline.getLocation().toString(),pipeline);}
+        var variants=captureMode?CAPTURE_VARIANTS:VARIANTS;var variantKey=identity(front)+HandPass.variant()+(MRT.pass() && !captureMode?"|mrt:"+MRT.signature():"");var cached=variants.get(variantKey);if(cached!=null)return cached;
         var sodiumHost=SodiumCompatibility.find(front.name());
-        var host=sodiumHost!=null?sodiumHost:HOST.get(front.name());
+        var host=sodiumHost!=null?sodiumHost:host(front);
         if(host==null) {
             if(captureMode)throw new IllegalStateException("Unsupported terrain material capture pipeline: "+front.name());
             if(MRT.pass())throw new IllegalStateException("Unregistered host pipeline in named world pass: "+front.name());
@@ -186,7 +202,7 @@ public final class WorldPrograms {
         boolean sodium=sodiumHost!=null;
         var target=sodium?PackProgram.Target.TERRAIN:target(host);if(target==null && !MRT.pass())return original;
         if(captureMode && target!=PackProgram.Target.TERRAIN) throw new IllegalStateException("Non-terrain draw in surface replay");
-        var program=ShaderRuntime.active().definition().worldProgram(target,front.name());
+        var program=ShaderRuntime.active().definition().worldProgram(target,front.name().replace(WorldPipeline.BlockEntity.SUFFIX,""));
         if(program==null && !MRT.pass())return original;
         if(sodium && program!=null && !SodiumCompatibility.supports(program)) {
             if(captureMode)throw new IllegalStateException("Unsupported Sodium terrain pack program: "+program.fragment());
@@ -219,13 +235,14 @@ public final class WorldPrograms {
             });
         } catch(RuntimeException|LinkageError error) {boolean named=MRT.pass();fail(error);if(named)throw error;return original;}
     }
+    static boolean blockEntities() {return ShaderRuntime.active()!=null && ShaderRuntime.active().definition().programs().stream().anyMatch(p->p.target()==PackProgram.Target.BLOCK_ENTITY);}
     public static PackProgram.Target target(RenderPipeline pipeline) {
         var shader=pipeline.getShaders().get(ShaderType.FRAGMENT);if(shader==null || !shader.getNamespace().equals("minecraft"))return null;
         String name=shader.getPath();
         if(pipeline.getLocation().getPath().contains("weather"))return PackProgram.Target.WEATHER;
         if(name.equals("core/terrain"))return PackProgram.Target.TERRAIN;
         if(name.equals("core/block"))return PackProgram.Target.BLOCK;
-        if(name.startsWith("core/entity") || name.equals("core/item"))return HandPass.target(PackProgram.Target.ENTITY);
+        if(name.startsWith("core/entity") || name.equals("core/item"))return pipeline instanceof WorldPipeline.BlockEntity && blockEntities()?PackProgram.Target.BLOCK_ENTITY:HandPass.target(PackProgram.Target.ENTITY);
         if(name.equals("core/sky"))return PackProgram.Target.SKY;
         if(name.contains("clouds"))return PackProgram.Target.CLOUDS;
         if(name.equals("core/weather"))return PackProgram.Target.WEATHER;
@@ -233,6 +250,7 @@ public final class WorldPrograms {
         return null;
     }
     public static void bind(RenderPass pass,CompiledRenderPipeline pipeline,WorldBindingCache cache) {
+        if(ShadowCasters.drawing()) {ShadowCasters.bind(pass,pipeline);cache.invalidate();return;}
         if(!enabled() || !BINDINGS.containsKey(pipeline)) {cache.invalidate();return;}
         int flags=(captureMode?1:0)|(captureWater?2:0)|(surfaceReady?4:0);
         if(cache.matches(pipeline,bindingEpoch,flags)) {bindingSkips++;return;}
@@ -429,7 +447,7 @@ public final class WorldPrograms {
     public static void reset() {
         MRT.reset();BINDINGS.clear();INPUTS.finish();bindingEpoch++;bindingUpdates=bindingSkips=0;
         BACKGROUND.close();DISTANT.close();HEIGHTS.close();HEIGHTS.reset();PBR.close();
-        prepared=failed=pendingDraw=logged=captureMode=captureWater=surfaceReady=captureUnsupported=false;WEATHER.reset();if(mainGpu!=null)mainGpu.close();mainGpu=null;mainFrames=0;mainMeasurement=-1;VARIANTS.values().forEach(CompiledRenderPipeline::close);VARIANTS.clear();CAPTURE_VARIANTS.values().forEach(CompiledRenderPipeline::close);CAPTURE_VARIANTS.clear();OWNED.clear();OPAQUE.close();MATERIALS.close();
+        prepared=failed=pendingDraw=logged=captureMode=captureWater=surfaceReady=captureUnsupported=false;WEATHER.reset();if(mainGpu!=null)mainGpu.close();mainGpu=null;mainFrames=0;mainMeasurement=-1;VARIANTS.values().forEach(CompiledRenderPipeline::close);VARIANTS.clear();IDENTITIES.clear();CAPTURE_VARIANTS.values().forEach(CompiledRenderPipeline::close);CAPTURE_VARIANTS.clear();OWNED.clear();OPAQUE.close();MATERIALS.close();
         if(frame!=null)frame.close();if(surface!=null)surface.close();if(surfaceOpaque!=null)surfaceOpaque.close();if(environment!=null)environment.close();if(materialProfiles!=null)materialProfiles.close();if(materialExtension!=null)materialExtension.close();materialProfiles=materialExtension=null;frame=surface=surfaceOpaque=environment=ray=voxel=surfaceRay=null;voxelMaterials=heightField=pbrSpecular=pbrNormal=pbrPresence=null;draws=captures=0;COPY_CPU.clear();
     }
 }

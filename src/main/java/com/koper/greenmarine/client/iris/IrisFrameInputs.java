@@ -193,9 +193,11 @@ public final class IrisFrameInputs {
         values.putIfAbsent("darknessLightFactor",0f);
         values.putIfAbsent("heldItemId",0);
         values.putIfAbsent("heldItemId2",0);
-        values.putIfAbsent("currentRenderedItemId",-1);
+        values.putIfAbsent("heldBlockLightValue",0);
+        values.putIfAbsent("heldBlockLightValue2",0);
+        values.putIfAbsent("currentRenderedItemId",0);
         values.putIfAbsent("entityId",0);
-        values.putIfAbsent("blockEntityId",-1);
+        values.putIfAbsent("blockEntityId",0);
         values.putIfAbsent("vehicleId",0);
         values.putIfAbsent("entityColor",new float[]{0,0,0,0});
         float far=values.get("far") instanceof Float f?f:256f;
@@ -247,6 +249,12 @@ public final class IrisFrameInputs {
         values.put("worldTime",worldTime(clock,level.dimensionType().hasFixedTime(),level.dimension()==Level.NETHER||level.dimension()==Level.END));
         values.put("worldDay",(int)(clock/24000L));
         values.put("moonPhase",mainCamera.attributeProbe().getValue(EnvironmentAttributes.MOON_PHASE,partial).index());
+        if(client.player!=null) {
+            var terrain=com.koper.greenmarine.client.ShaderRuntime.active()==null?com.koper.greenmarine.api.pack.PackTerrain.NONE:com.koper.greenmarine.client.ShaderRuntime.active().definition().terrain();
+            var main=client.player.getMainHandItem();var off=client.player.getOffhandItem();int offLight=heldLight(off);
+            values.put("heldItemId",com.koper.greenmarine.client.world.FeatureIds.held(terrain,main));values.put("heldItemId2",com.koper.greenmarine.client.world.FeatureIds.held(terrain,off));
+            values.put("heldBlockLightValue",Math.max(heldLight(main),offLight));values.put("heldBlockLightValue2",offLight);
+        }
         values.put("rainStrength",Math.clamp(level.getRainLevel(partial),0f,1f));
         values.put("thunderStrength",Math.clamp(level.getThunderLevel(partial),0f,1f));
         float farDist=client.options.getEffectiveRenderDistance()*16f;
@@ -380,5 +388,10 @@ public final class IrisFrameInputs {
             if(!(copied instanceof Float||copied instanceof Integer||copied instanceof Boolean||copied instanceof float[]||copied instanceof int[]))throw new IllegalArgumentException("Invalid Iris input type: "+name);
             result.put(name,copied);
         });return Collections.unmodifiableMap(result);
+    }
+    private static int heldLight(net.minecraft.world.item.ItemStack stack) {
+        if(!(stack.getItem() instanceof net.minecraft.world.item.BlockItem item))return 0;
+        var state=item.getBlock().defaultBlockState();var properties=stack.get(net.minecraft.core.component.DataComponents.BLOCK_STATE);
+        return (properties==null?state:properties.apply(state)).getLightEmission();
     }
 }

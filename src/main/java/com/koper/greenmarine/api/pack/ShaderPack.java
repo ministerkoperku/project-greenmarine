@@ -52,7 +52,7 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
             && (program.vertex()==null || program.pipelines().isEmpty() || !terrain.pipelines().containsAll(program.pipelines()) || program.surface()!=null || program.worldRays()))
             throw new IllegalArgumentException("Captured terrain programs require supported exact vanilla pipelines without surface replay");
         if(shadow!=null && !terrain.indirect())throw new IllegalArgumentException("Shadow programs require captured terrain with indirect draws");
-        if(programs.stream().anyMatch(p->p.target()==PackProgram.Target.SHADOW))throw new IllegalArgumentException("Shadow programs belong to the shadow section");
+        if(programs.stream().anyMatch(p->p.target().name().startsWith("SHADOW")))throw new IllegalArgumentException("Shadow programs belong to the shadow section");
         if(shadow!=null)for(var program:shadow.programs()) {
             for(String input:program.inputs().values())if(PackShadowSource.named(input)!=null && !input.equals("empty_3d")
                 || PackDepthSource.named(input)==null && PackShadowSource.named(input)==null && !targets.containsKey(input) && !resources.images().containsKey(input) && !resources.textures().containsKey(input))
@@ -119,7 +119,7 @@ public record ShaderPack(String id, String name, String script, List<PackParamet
         var selectedPipelines=new HashSet<String>();
         for(var program:programs) {
             if(program.pipelines().isEmpty() && !programTargets.add(program.target()))throw new IllegalArgumentException("Duplicate world program family fallback");
-            for(String pipeline:program.pipelines())if(!selectedPipelines.add(pipeline))throw new IllegalArgumentException("Overlapping world pipeline selectors: "+pipeline);
+            for(String pipeline:program.pipelines())if(!selectedPipelines.add(program.target()+"|"+pipeline))throw new IllegalArgumentException("Overlapping world pipeline selectors: "+pipeline);
             for(var output:program.outputs().values()) {
                 var declaration=targets.get(output);
                 if(declaration==null)throw new IllegalArgumentException("World program uses an undeclared colour target: "+output);

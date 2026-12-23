@@ -45,7 +45,7 @@ public final class WorldPipeline extends RenderPipeline {
         }
         if(layouts.isEmpty()) layouts.add(new BindGroupLayout(uniforms));else layouts.set(layouts.size()-1,new BindGroupLayout(uniforms));
         // Preprocessed Iris world programs already resolved their macros; vanilla host defines (e.g. EMISSIVE) break their GLSL.
-        var defines=program.uniforms().containsKey("IrisUniforms")?ShaderDefines.builder().build():original.getShaderDefines();
+        var defines=program.uniforms().containsKey("IrisUniforms")?packDefines(original):original.getShaderDefines();
         return new WorldPipeline(original,shaders,defines,layouts,location,original.getColorTargetStates().toArray(ColorTargetState[]::new),original.getDepthStencilState());
     }
     /** Complete pass attachment signature. Shader outputs not declared for this draw cannot write. */
@@ -106,14 +106,55 @@ public final class WorldPipeline extends RenderPipeline {
         program.uniforms().keySet().forEach(name->add(uniforms,name,UniformType.UNIFORM_BUFFER));
         for(var name:resources.buffers().keySet())add(uniforms,name,UniformType.UNIFORM_BUFFER);
         for(var name:resources.images().keySet())add(uniforms,name,UniformType.COMBINED_IMAGE_SAMPLER);
+        return new WorldPipeline(host,shadowShaders(program),location,List.of(new BindGroupLayout(uniforms)),shadowColors(colors,written),new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL,true),ShaderDefines.builder().build());
+    }
+    /** Entities, items and models from the light: the host's own bindings and vertex format, its depth test mirrored to forward depth. */
+    public static RenderPipeline shadowFeature(RenderPipeline host,PackProgram program,Identifier location,com.koper.greenmarine.api.pack.PackResources resources,List<GpuFormat> colors,Collection<Integer> written) {
+        var layouts=new ArrayList<>(host.getBindGroupLayouts());
+        var uniforms=new ArrayList<BindGroupLayout.UniformDescription>(layouts.isEmpty()?List.of():layouts.getLast().uniforms());
+        for(String name:List.of("MarinePbrNormal","MarinePbrSpecular"))add(uniforms,name,UniformType.COMBINED_IMAGE_SAMPLER);
+        program.inputs().keySet().forEach(name->add(uniforms,name,UniformType.COMBINED_IMAGE_SAMPLER));
+        program.uniforms().keySet().forEach(name->add(uniforms,name,UniformType.UNIFORM_BUFFER));
+        for(var name:resources.buffers().keySet())add(uniforms,name,UniformType.UNIFORM_BUFFER);
+        for(var name:resources.images().keySet())add(uniforms,name,UniformType.COMBINED_IMAGE_SAMPLER);
+        if(layouts.isEmpty())layouts.add(new BindGroupLayout(uniforms));else layouts.set(layouts.size()-1,new BindGroupLayout(uniforms));
+        var depth=host.getDepthStencilState();
+        if(depth!=null)depth=new DepthStencilState(switch(depth.depthTest()) {
+            case LESS_THAN->CompareOp.GREATER_THAN;case LESS_THAN_OR_EQUAL->CompareOp.GREATER_THAN_OR_EQUAL;
+            case GREATER_THAN->CompareOp.LESS_THAN;case GREATER_THAN_OR_EQUAL->CompareOp.LESS_THAN_OR_EQUAL;default->depth.depthTest();
+        },depth.writeDepth(),-depth.depthBiasScaleFactor(),-depth.depthBiasConstant());
+        return new WorldPipeline(host,shadowShaders(program),location,layouts,shadowColors(colors,written),depth,packDefines(host));
+    }
+    /** The same host state under a name of its own, so draws of block entities can select a different program. */
+    public static final class BlockEntity extends RenderPipeline {
+        public static final String SUFFIX="/greenmarine_block_entity";
+        public BlockEntity(RenderPipeline host) {
+            super(host.getLocation().withSuffix(SUFFIX),host.getShaders(),host.getShaderDefines(),host.getBindGroupLayouts(),host.getColorTargetStates().toArray(ColorTargetState[]::new),
+                host.getDepthStencilState(),host.getPolygonMode(),host.isCull(),host.getVertexFormatBindings().toArray(com.mojang.renderpearl.api.vertex.VertexFormat[]::new),
+                host.getPrimitiveTopology(),host.pushConstantSize(),host.getSortKey());
+        }
+    }
+    /** Glint pipelines scroll their texture matrix for the glint layer only; pack programs must not apply it to the item's own texture. */
+    private static ShaderDefines packDefines(RenderPipeline host) {
+        var defines=ShaderDefines.builder();
+        for(var layout:host.getBindGroupLayouts())for(var uniform:layout.uniforms()) {
+            if(uniform.name().equals("GlintSampler"))defines.define("MARINE_GLINT");
+            if(uniform.name().equals("Sampler1"))defines.define("MARINE_OVERLAY");
+        }
+        return defines.build();
+    }
+    private static Map<ShaderType,Identifier> shadowShaders(PackProgram program) {
         var shaders=new EnumMap<ShaderType,Identifier>(ShaderType.class);
         shaders.put(ShaderType.VERTEX,Identifier.parse(program.vertex()));shaders.put(ShaderType.FRAGMENT,Identifier.parse(program.fragment()));
+        return shaders;
+    }
+    private static ColorTargetState[] shadowColors(List<GpuFormat> colors,Collection<Integer> written) {
         var states=new ColorTargetState[colors.size()];
         for(int slot=0;slot<states.length;slot++)states[slot]=new ColorTargetState(Optional.empty(),colors.get(slot),written.contains(slot)?ColorTargetState.WRITE_ALL:ColorTargetState.WRITE_NONE);
-        return new WorldPipeline(host,shaders,location,List.of(new BindGroupLayout(uniforms)),states);
+        return states;
     }
-    private WorldPipeline(RenderPipeline host,Map<ShaderType,Identifier> shaders,Identifier location,List<BindGroupLayout> layouts,ColorTargetState[] colors) {
-        super(location,shaders,ShaderDefines.builder().build(),layouts,colors,new DepthStencilState(CompareOp.LESS_THAN_OR_EQUAL,true),host.getPolygonMode(),false,
+    private WorldPipeline(RenderPipeline host,Map<ShaderType,Identifier> shaders,Identifier location,List<BindGroupLayout> layouts,ColorTargetState[] colors,DepthStencilState depth,ShaderDefines defines) {
+        super(location,shaders,defines,layouts,colors,depth,host.getPolygonMode(),false,
             host.getVertexFormatBindings().toArray(com.mojang.renderpearl.api.vertex.VertexFormat[]::new),host.getPrimitiveTopology(),host.pushConstantSize(),host.getSortKey());
     }
     private static void add(List<BindGroupLayout.UniformDescription> uniforms,String name,UniformType type) {

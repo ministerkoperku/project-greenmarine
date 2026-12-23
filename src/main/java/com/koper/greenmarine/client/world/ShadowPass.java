@@ -44,6 +44,7 @@ public final class ShadowPass implements AutoCloseable {
     private int[] sections=new int[4*1024];
     private int sectionCount,maximumIndices;
     private long draws;
+    private final ShadowCasters features=new ShadowCasters();
 
     public ShadowPass() {for(var ignored:LAYERS)groups.add(new ArrayList<>());}
     public long draws() {return draws;}
@@ -82,6 +83,7 @@ public final class ShadowPass implements AutoCloseable {
         for(int stage=0;stage<2;stage++) {
             boolean translucent=stage==1;
             if(translucent) {
+                features.render(pack,modelView,hostProjection,CASTERS,shadowFrustum(shadow,view,light,x,y,z),depth,colors);
                 if(opaqueDepth!=null)encoder.copyTextureToTexture(depth.texture(),opaqueDepth.texture(),0,0,0,0,0,shadow.resolution(),shadow.resolution());
                 if(!shadow.translucent() || groups.get(ChunkSectionLayer.TRANSLUCENT.ordinal()).stream().noneMatch(group->group.draws>0))continue;
             }
@@ -97,6 +99,12 @@ public final class ShadowPass implements AutoCloseable {
             }
         }
         for(var layer:groups)for(var group:layer)group.uploaded=null;
+    }
+    /** Entities use the terrain's caster volume scaled by the pack's own entity distance. */
+    private static ShadowCasters.Volume shadowFrustum(PackShadow shadow,Matrix4f view,Vector3f light,double x,double y,double z) {
+        float distance=ShadowCuller.casterDistance(shadow);
+        if(shadow.entityMultiplier()>=0 && Float.isFinite(distance))distance*=shadow.entityMultiplier();
+        return new ShadowCasters.Volume(new ShadowCuller(shadow.culling(),distance,shadow.voxelDistance(),view,light),x,y,z);
     }
 
     private void draw(RenderPass pass,PackCatalog.LoadedPack pack,ChunkSectionLayer layer,Map<String,GpuTextureView> colors,GpuBufferSlice infos,GpuBufferSlice terrain,
@@ -212,7 +220,7 @@ public final class ShadowPass implements AutoCloseable {
         return encoder.transientMemory().uploadGpu(scratch,16,usage);
     }
     @Override public void close() {
-        pipelines.values().forEach(CompiledRenderPipeline::close);pipelines.clear();clear();UPDATES.clear();collecting=false;
+        features.close();pipelines.values().forEach(CompiledRenderPipeline::close);pipelines.clear();clear();UPDATES.clear();collecting=false;
         for(var layer:groups)layer.clear();
     }
 }

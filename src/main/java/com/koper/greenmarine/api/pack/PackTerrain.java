@@ -16,10 +16,15 @@ public final class PackTerrain {
         }
     }
     private final boolean enabled,indirect;
+    private final Map<String,Integer> entities,items;
     private final Map<String,Integer> blocks;
     private final Map<String,List<Rule>> byBlock;
     public PackTerrain(boolean enabled,Map<String,Integer> blocks) {this(enabled,false,blocks);}
-    public PackTerrain(boolean enabled,boolean indirect,Map<String,Integer> blocks) {
+    public PackTerrain(boolean enabled,boolean indirect,Map<String,Integer> blocks) {this(enabled,indirect,blocks,null,null);}
+    /** Entity and item IDs are null for packs whose feature programs expect untagged host vertices. */
+    public PackTerrain(boolean enabled,boolean indirect,Map<String,Integer> blocks,Map<String,Integer> entities,Map<String,Integer> items) {
+        if((entities==null)!=(items==null) || !enabled && entities!=null)throw invalid("Entity and item IDs come together with a terrain profile");
+        this.entities=entities==null?null:Map.copyOf(entities);this.items=items==null?null:Map.copyOf(items);
         if(blocks.size()>65536 || !enabled&&!blocks.isEmpty())throw invalid("Invalid terrain mapping count/profile");
         this.enabled=enabled;this.indirect=indirect;this.blocks=Collections.unmodifiableMap(new LinkedHashMap<>(blocks));
         var index=new LinkedHashMap<String,List<Rule>>();
@@ -31,6 +36,11 @@ public final class PackTerrain {
         byBlock=Map.copyOf(snapshot);
     }
     public boolean enabled(){return enabled;}
+    /** Feature programs decode entity, block-entity and item IDs from their vertices. */
+    public boolean tagsFeatures(){return entities!=null;}
+    public int entityId(String entity){return entities.getOrDefault(entity,-1);}
+    public int itemId(String item){return items.getOrDefault(item,-1);}
+    public boolean hasEntity(String entity){return entities.containsKey(entity);}
     public boolean indirect(){return indirect;}
     public Set<String> pipelines(){return indirect?INDIRECT_PIPELINES:PIPELINES;}
     public Map<String,Integer> blocks(){return blocks;}
@@ -55,22 +65,25 @@ public final class PackTerrain {
     }
     public static PackTerrain parse(JsonObject object) {
         if(object==null)return NONE;
-        for(String key:object.keySet())if(!Set.of("profile","blocks","draws").contains(key))throw invalid("Unknown terrain key: "+key);
+        for(String key:object.keySet())if(!Set.of("profile","blocks","draws","entities","items").contains(key))throw invalid("Unknown terrain key: "+key);
         var profile=object.get("profile");
         if(profile==null || !profile.isJsonPrimitive() || !profile.getAsJsonPrimitive().isString()
             || !profile.getAsString().equals("iris_separate_ao"))throw invalid("Unknown terrain profile");
-        var blocks=new LinkedHashMap<String,Integer>();
-        if(object.has("blocks")) {
-            if(!object.get("blocks").isJsonObject())throw invalid("blocks must be an object");
-            for(var entry:object.getAsJsonObject("blocks").entrySet())try {
-                var value=entry.getValue();
-                if(!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())throw invalid("Material IDs must be integers");
-                blocks.put(entry.getKey(),value.getAsBigDecimal().intValueExact());
-            }catch(ArithmeticException failure){throw invalid("Material ID outside signed 32-bit integer range");}
-        }
+        var blocks=object.has("blocks")?ids(object,"blocks"):new LinkedHashMap<String,Integer>();
+        var entities=object.has("entities")?ids(object,"entities"):null;var items=object.has("items")?ids(object,"items"):null;
         String draws=object.has("draws")?object.get("draws").getAsString():"separate";
         if(!draws.equals("separate") && !draws.equals("indirect"))throw invalid("Unknown draws mode: "+draws);
-        return new PackTerrain(true,draws.equals("indirect"),blocks);
+        return new PackTerrain(true,draws.equals("indirect"),blocks,entities,items);
+    }
+    private static Map<String,Integer> ids(JsonObject object,String key) {
+        if(!object.get(key).isJsonObject())throw invalid(key+" must be an object");
+        var result=new LinkedHashMap<String,Integer>();
+        for(var entry:object.getAsJsonObject(key).entrySet())try {
+            var value=entry.getValue();
+            if(!value.isJsonPrimitive() || !value.getAsJsonPrimitive().isNumber())throw invalid("Material IDs must be integers");
+            result.put(entry.getKey(),value.getAsBigDecimal().intValueExact());
+        }catch(ArithmeticException failure){throw invalid("Material ID outside signed 32-bit integer range");}
+        return result;
     }
     private static IllegalArgumentException invalid(String message){return new IllegalArgumentException("Pack terrain: "+message);}
 }
