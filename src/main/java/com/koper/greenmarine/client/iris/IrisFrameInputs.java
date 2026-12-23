@@ -263,7 +263,8 @@ public final class IrisFrameInputs {
         float[] dhProj=hostProjection.get(new float[16]);
         values.put("dhProjection",dhProj);values.put("dhProjectionInverse",new Matrix4f(hostProjection).invert().get(new float[16]));
         values.put("dhPreviousProjection",previousProjection);
-        values.put("textureFilteringMode",switch(client.options.textureFiltering().get()) {case NONE->0;case RGSS->1;case ANISOTROPIC->2;});
+        // Iris offers no RGSS while a pack is active, so packs never see it.
+        values.put("textureFilteringMode",switch(client.options.textureFiltering().get()) {case NONE,RGSS->0;case ANISOTROPIC->2;});
         values.put("screenBrightness",client.options.gamma().get().floatValue());
         values.put("hideGUI",client.gui.hud.isHidden()?1:0);values.put("firstPersonCamera",client.options.getCameraType().isFirstPerson());
         var player=client.player;boolean survival=player!=null&&client.gameMode!=null&&client.gameMode.getPlayerMode().isSurvival();
